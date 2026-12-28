@@ -1,0 +1,169 @@
+import cfg from './config.js';
+import store from './store.js';
+import * as C from './core.js';
+import { suggest, townNear, drive } from './places.js';
+
+const $ = i => document.getElementById(i);
+const el = (t, p = {}, ...k) => { const n = document.createElement(t); for (const [a, v] of Object.entries(p)) a.includes('-') || a === 'for' ? n.setAttribute(a, v) : n[a] = v; n.append(...k.filter(x => x != null && x !== false)); return n; };
+const btn = (text, onclick, className = '', more = {}) => el('button', { type: 'button', textContent: text, onclick, className, ...more });
+let sayTimer; const say = (t, bad) => { clearTimeout(sayTimer); $('status').hidden = !t; $('status').textContent = t; $('status').className = bad ? 'bad' : ''; if (t && !bad) sayTimer = setTimeout(() => $('status').hidden = true, 6000); };
+const when = t => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const guard = f => async (...a) => { try { await f(...a); } catch (e) { say(e.message === 'offline' ? 'No signal right now. Try again in a bit.' : e.message || 'That did not save. Try again.', true); } };
+
+/* ---- a box that suggests places as you type ---- */
+let boxes = 0;
+function placeBox(label, onpick, near, value = '') {
+  const id = 'place' + ++boxes, input = el('input', { id, type: 'text', autocomplete: 'off', value, placeholder: 'Town, address or place' }), hits = el('div', { className: 'hits', 'aria-live': 'polite' }); let timer, ctl;
+  input.oninput = () => {
+    onpick(null); clearTimeout(timer); ctl?.abort(); hits.replaceChildren(); const q = input.value.trim(); if (q.length < 3) return;
+    timer = setTimeout(async () => { ctl = new AbortController(); const mine = ctl, stop = setTimeout(() => mine.abort('slow'), 12000);
+      try { const list = await suggest(q, near && near(), mine.signal); if (mine !== ctl) return;
+        hits.replaceChildren(...(list.length ? list.map(p => btn(p.name, () => { input.value = p.name; hits.replaceChildren(); onpick(p); })) : [el('p', { className: 'meta', textContent: 'Nothing found. Try the town and state.' })]));
+      } catch { if (mine === ctl && (!mine.signal.aborted || mine.signal.reason === 'slow')) hits.replaceChildren(el('p', { className: 'meta', textContent: 'Suggestions need signal. Try again in a moment.' })); } finally { clearTimeout(stop); } }, 450);
+  };
+  return el('div', {}, el('label', { for: id, textContent: label }), input, hits);
+}
+
+/* ---- map ---- */
+let map, lineLayer, pins, shown = '';
+function drawMap(line, stops) {
+  $('mapbox').hidden = false; if (!window.L) return;
+  if (!map) { map = L.map('map'); L.tileLayer(cfg.tiles, { maxZoom: 18, attribution: cfg.credit }).addTo(map); lineLayer = L.layerGroup().addTo(map); pins = L.layerGroup().addTo(map); }
+  map.invalidateSize(); const pts = line.map(p => [p[0], p[1]]), sig = pts.length + '' + pts[0] + pts.at(-1);
+  if (sig !== shown) { shown = sig; lineLayer.clearLayers(); L.polyline(pts, { color: '#222', weight: 5, interactive: false }).addTo(lineLayer); map.fitBounds(pts, { padding: [24, 24] }); }
+  if (pins.getLayers().some(l => l.isPopupOpen())) return; pins.clearLayers();
+  for (const s of stops) L.marker([s.lat, s.lon], { title: s.title, alt: s.title, icon: L.divIcon({ className: '', html: `<div class="pin ${s.done ? 'done' : ''}">${s.mark}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) }).bindPopup(() => el('div', {}, el('b', { textContent: s.title }), s.sub ? el('div', { textContent: s.sub }) : null)).addTo(pins);
+}
+const marks = stops => { let n = 0; return Object.fromEntries(stops.map(s => [s.id, s.start ? 'A' : s.end ? 'B' : String(++n)])); };
+
+/* ---- start a trip ---- */
+const stopFrom = (p, extra = {}) => ({ id: C.uid(), kind: 'stop', name: p.name, town: p.town || '', lat: p.lat, lon: p.lon, ...extra });
+async function home() {
+  const app = $('app'), below = $('below'), draft = { start: null, end: null, stops: null, road: null }; $('mapbox').hidden = true;
+  const mine = await store.mine().catch(() => []), tomorrow = new Date(Date.now() + 864e5); tomorrow.setHours(8, 0, 0, 0);
+  const local = d => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+  const title = el('input', { id: 'title', type: 'text', maxLength: 80, placeholder: 'Summer road trip' }), depart = el('input', { id: 'depart', type: 'datetime-local', value: local(tomorrow) });
+  const go = btn('Plan my route', guard(async () => {
+    if (!draft.start || !draft.end) throw Error('Pick your start and end from the suggestions first.');
+    go.disabled = true; go.textContent = 'Finding the road…';
+    try { draft.road = await road([draft.start, draft.end]); draft.stops = []; say('Looking for towns along the way…');
+      for (const m of C.breaks(draft.road.miles, draft.road.hours, cfg.driveHours)) { const [lat, lon] = C.at(draft.road.route, m), town = await townNear(lat, lon); draft.stops.push(stopFrom({ name: town ? 'Near ' + town : 'Stop near mile ' + Math.round(m), town, lat, lon }, { mile: m })); }
+      say(''); review(); $('review').scrollIntoView({ block: 'start' });
+    } finally { go.disabled = false; go.textContent = 'Plan my route'; } }), 'main wide');
+  app.replaceChildren(el('h1', { textContent: 'Plan a family trip' }), el('p', { textContent: 'Tell us where you are going. We will draw the road and suggest where to stop.' }),
+    ...(mine.length ? [el('div', { className: 'box' }, el('b', { textContent: 'Your trips' }), ...mine.map(m => el('div', {}, el('a', { href: '#t=' + m.edit + (m.view ? '&v=' + m.view : ''), textContent: m.title }))))] : []),
+    placeBox('Where are you starting?', p => { draft.start = p; reset(); }), placeBox('Where are you going?', p => { draft.end = p; reset(); }),
+    el('label', { for: 'title', textContent: 'Name your trip' }), title, el('label', { for: 'depart', textContent: 'When do you leave?' }), depart, go);
+  below.replaceChildren();
+  function reset() { if (draft.road) { draft.road = draft.stops = null; $('mapbox').hidden = true; below.replaceChildren(); } }
+  async function road(points) { let d; try { d = await drive(points); } catch (e) { throw Error(e.message === 'no road' || /400/.test(e.message) ? 'There is no road between those places.' : 'The route service did not answer. Check your signal and try again.'); } return { route: C.thin(d.line, d.miles), miles: d.miles, hours: d.hours }; }
+  const album = el('input', { id: 'album', type: 'text', inputMode: 'url', placeholder: 'https://' }), share = el('input', { id: 'albumshare', type: 'checkbox' });
+  function review() {
+    const r = draft.road, near = () => C.at(r.route, r.miles / 2), list = draft.stops.sort((a, b) => a.mile - b.mile), adder = el('div');
+    const put = p => { const { mile, off } = C.along(r.route, p.lat, p.lon); if (off > 100) throw Error(`That is ${Math.round(off)} miles from your road, so it was not used.`); return mile; };
+    const row = s => { const edit = el('div'); return el('div', { className: 'stop' }, el('div', { className: 'dot', textContent: list.indexOf(s) + 1 }), el('div', {}, el('b', { textContent: s.name }), el('div', { className: 'meta', textContent: `About ${Math.round(s.mile).toLocaleString()} miles in${s.night ? '. Staying the night.' : ''}` }),
+      el('div', { className: 'row' }, btn('Change', () => { edit.replaceChildren(placeBox('Stop here instead', guard(async p => { if (p) { Object.assign(s, { ...p, mile: put(p), added: true }); review(); } }), () => [s.lat, s.lon])); edit.querySelector('input').focus(); }),
+        btn(s.night ? 'Staying the night ✓' : 'Stay the night', () => { s.night = !s.night; review(); }, '', { ariaPressed: String(!!s.night) }), btn('Remove', () => { draft.stops = list.filter(x => x !== s); review(); })), edit)); };
+    const make = btn('Create my trip', guard(async () => {
+      const link = C.albumLink(album.value); if (link === null) throw Error('That album link does not look right. It should start with https://');
+      const leave = new Date(depart.value); if (isNaN(leave)) throw Error('Pick the day and time you leave.');
+      make.disabled = true; try {
+        let final = r; if (list.some(s => C.along(r.route, s.lat, s.lon).off > 2)) { final = await road([draft.start, ...list, draft.end]); for (const s of list) s.mile = C.along(final.route, s.lat, s.lon).mile; }
+        const trip = { title: title.value.trim() || 'Our trip', depart: leave.toISOString(), miles: final.miles, mph: Math.max(20, Math.min(70, final.miles / final.hours)), route: final.route, routePublic: C.publicRoute(final.route) };
+        const items = [stopFrom(draft.start, { start: true, mile: 0 }), ...list, stopFrom(draft.end, { end: true, mile: final.miles }), { id: 'settings', kind: 'settings', title: trip.title, album: link, albumShared: share.checked }];
+        const t = await store.create(trip, items); location.hash = `t=${t.edit}&v=${t.view}`;
+      } finally { make.disabled = false; } }), 'main wide');
+    drawMap(r.route, [{ ...draft.start, mark: 'A', title: draft.start.name }, ...list.map((s, i) => ({ ...s, mark: i + 1, title: s.name })), { ...draft.end, mark: 'B', title: draft.end.name }]);
+    below.replaceChildren(el('section', { id: 'review' }, el('h2', { textContent: 'Your road and stops' }), el('p', { textContent: `${Math.round(r.miles).toLocaleString()} miles, about ${Math.round(r.hours)} hours of driving. ${list.length ? 'Keep these stops, or change them.' : 'No stops suggested. Add one if you like.'}` }), ...list.map(row),
+      btn('Add a stop', () => { adder.replaceChildren(placeBox('Where do you want to stop?', guard(async p => { if (p) { draft.stops.push(stopFrom(p, { mile: put(p), added: true })); review(); } }), near)); adder.querySelector('input').focus(); }, 'wide'), adder,
+      el('h2', { textContent: 'Photo album (optional)' }), el('label', { for: 'album', textContent: 'Paste a shared album link' }), album, el('p', { className: 'meta', textContent: 'Google Photos, iPhone or any other album. Your full-size photos and videos stay there.' }),
+      el('label', { className: 'check' }, share, 'Show this album to people with the view-only link'), el('p', { className: 'meta', textContent: 'Album photos can carry the exact spot where they were taken.' }), make));
+  }
+}
+
+/* ---- a trip ---- */
+let tok = '', viewTok = '', cur = null; const pics = new Map(), openNote = new Set(), drafts = new Map();   // half-typed notes survive a redraw
+const save = (patches, msg) => guard(async () => { await store.put(tok, patches); await refresh(); if (msg) say(msg); })();
+/** Redrawn in the browser, so nothing hidden in the original file (like where it was taken) comes along. */
+async function shrink(file) {
+  if (!file.type.startsWith('image/')) throw Error('Only pictures can go on a stop. Put videos in your album.');
+  let bmp; try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { throw Error('This phone could not open that picture. Try a JPEG or a screenshot of it.'); }
+  for (const size of [1000, 700, 480]) { const k = Math.min(1, size / Math.max(bmp.width, bmp.height)), c = el('canvas', { width: Math.max(1, Math.round(bmp.width * k)), height: Math.max(1, Math.round(bmp.height * k)) }); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); const out = c.toDataURL('image/jpeg', .75); if (out.length < 600000) return out; }
+  throw Error('That picture is too big.');
+}
+function pictures(list, own) {
+  return list.length ? el('div', { className: 'pics' }, ...list.map(p => { const img = el('img', { alt: 'Trip picture, ' + when(p.at), loading: 'lazy' }); if (pics.has(p.id)) img.src = pics.get(p.id); else store.photo(tok, p.id).then(d => { if (d) { pics.set(p.id, d); img.src = d; } else img.alt = 'Picture not loaded yet'; }).catch(() => {});
+    return el('figure', {}, img, own && btn('Remove', () => save([{ id: p.id, removed: true }], 'Picture removed.'))); })) : null;
+}
+const notes = (list, own) => list.map(n => el('div', { className: 'note' }, n.text, el('div', { className: 'meta', textContent: when(n.at) }), own && btn('Remove', () => save([{ id: n.id, removed: true }], 'Note removed.'))));
+const byTime = (a, b) => a.at < b.at ? -1 : 1;
+/** The plan is frozen the first time something real happens, so it can be compared with later. */
+function freeze(stops, trip) { if (stops.some(s => s.planned)) return []; const p = C.plan(stops, trip.depart, trip.mph); return stops.map(s => ({ id: s.id, planned: p[s.id] })); }
+function draw() {
+  const { role, trip, items } = cur, own = role === 'edit', all = Object.values(items), settings = items.settings || {}, app = $('app'), below = $('below');
+  const title = own ? settings.title || trip.title : trip.title, album = C.albumLink((own ? settings.album : trip.album) || '');
+  const stops = own ? C.inOrder(all.filter(i => i.kind === 'stop')) : all.filter(i => i.kind === 'stop').sort((a, b) => a.order - b.order), mark = marks(stops);
+  const started = stops.some(s => s.planned), planned = own ? (started ? {} : C.plan(stops, trip.depart, trip.mph)) : {}, soon = own ? C.likely(stops, trip.mph) : {};
+  const at = i => all.filter(x => !x.removed && x.kind === i).sort(byTime), allNotes = at('note'), allPics = at('photo'), last = stops.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop();
+  document.title = title;
+  app.replaceChildren(el('h1', { textContent: title }), el('p', { textContent: !last ? 'Not started yet.' : last.end ? `Made it. Arrived ${when(last.arrived)}.` : last.start ? `On the road since ${when(last.arrived)}.` : `Last stop: ${own ? last.name : last.town}, ${when(last.arrived)}.` }),
+    ...(cur.stale ? [el('p', { className: 'meta', textContent: 'No signal, so this is the last copy saved on this phone.' })] : []),
+    ...(album ? [el('a', { className: 'btn wide', href: album, target: '_blank', rel: 'noopener noreferrer', textContent: own ? 'Open our album to add photos' : 'See the photo album' })] : []));
+  if (cur.refused?.length) app.append(el('div', { className: 'box', id: 'refused' }, el('b', { textContent: 'Not saved for everyone' }), ...cur.refused.map(r => el('div', {}, el('p', { textContent: `${r.picture ? 'A picture' : r.text ? 'Note: ' + r.text : 'A change'}. ${r.why}` }),
+    el('div', { className: 'row' }, btn('Try again', guard(async () => { await store.retry(r.n); await refresh(); })), btn('Discard', guard(async () => { await store.discard(r.n); await refresh(); })))))));
+  drawMap(own ? trip.route : trip.routePublic, stops.map(s => ({ ...s, mark: mark[s.id], title: own ? s.name : s.town, done: !!s.arrived, sub: s.arrived ? when(s.arrived) : '' })));
+  const mine = s => k => (k === 'note' ? allNotes : allPics).filter(x => x.stop === s.id);
+  const row = s => {
+    const of = mine(s), dl = el('dl', { className: 'times' }), line = (a, b) => dl.append(el('dt', { textContent: a }), el('dd', { textContent: b }));
+    if (own) { const p = s.planned || planned[s.id]; line('Plan', p ? when(p) : 'Not in the plan'); if (s.arrived) line('Real', when(s.arrived)); else if (s.skipped) line('Real', 'Skipped'); else if (soon[s.id]) line('Likely', new Date(soon[s.id]) < new Date() ? 'Any time now' : when(soon[s.id])); } else if (s.arrived) line(s.start ? 'Left' : 'Arrived', when(s.arrived));
+    const box = el('div'), body = el('div', {}, el('b', { textContent: own ? s.name : s.town }), dl, own && s.night ? el('div', { className: 'meta', textContent: 'Staying the night' }) : null);
+    if (own) {
+      const text = el('textarea', { rows: 3, maxLength: 4000, value: drafts.get(s.id) || '', oninput: () => drafts.set(s.id, text.value), 'aria-label': 'Note for ' + s.name }), file = el('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-label': 'Add picture to ' + s.name });
+      file.onchange = guard(async () => { const f = file.files[0]; if (!f) return; say('Adding your picture…'); const image = await shrink(f), item = { id: C.uid(), kind: 'photo', stop: s.id, at: new Date().toISOString() }; await store.addPhoto(tok, item, image); pics.set(item.id, image); await refresh(); say('Picture added.'); });
+      const stamp = () => save([...freeze(stops, trip), { id: s.id, arrived: new Date().toISOString(), skipped: false }], s.start ? 'Have a good trip.' : 'Marked.');
+      body.append(el('div', { className: 'row' }, s.arrived ? btn('Undo time', () => save([{ id: s.id, arrived: null }])) : s.skipped ? btn('Not skipped', () => save([{ id: s.id, skipped: false }])) : btn(s.start ? 'We left' : 'We’re here', stamp, 'main'),
+        btn('Add picture', () => file.click()), btn('Add note', () => { openNote.add(s.id); showNote(); text.focus(); }),
+        ...(s.start || s.end || s.arrived || s.skipped ? [] : [btn(s.night ? 'Staying the night ✓' : 'Stay the night', () => save([{ id: s.id, night: !s.night }]), '', { ariaPressed: String(!!s.night) }),
+          s.planned ? btn('Skip', () => save([{ id: s.id, skipped: true }], 'Skipped. It stays in the plan.')) : btn('Remove', () => save([{ id: s.id, removed: true }], 'Stop removed.'))])), file, box);
+      const showNote = () => { if (openNote.has(s.id) && !box.childElementCount) box.replaceChildren(text, btn('Save note', () => { const v = text.value.trim(); if (!v) return text.focus(); openNote.delete(s.id); drafts.delete(s.id); save([{ id: C.uid(), kind: 'note', stop: s.id, text: v, at: new Date().toISOString() }], 'Note saved.'); })); };
+      showNote();
+    }
+    body.append(...notes(of('note'), own)); const pp = pictures(of('photo'), own); if (pp) body.append(pp);
+    return el('div', { className: `stop ${s.arrived ? 'done' : ''} ${s.skipped ? 'skipped' : ''}` }, el('div', { className: 'dot', textContent: mark[s.id] }), body);
+  };
+  const parts = [el('h2', { textContent: own ? 'The plan and what really happened' : 'The trip so far' }), ...(own ? [el('p', { className: 'meta', textContent: 'Times are in this phone’s time zone. They count one hour at each stop and ten where you stay the night.' })] : []), ...stops.map(row)];
+  const loose = [...notes(allNotes.filter(n => !n.stop), own)]; if (loose.length) parts.push(el('h2', { textContent: 'Notes' }), ...loose);
+  if (own) parts.push(...tools(settings, album, stops, trip));
+  below.replaceChildren(...parts);
+}
+function tools(settings, album, stops, trip) {
+  const adder = el('div'), general = el('textarea', { id: 'gnote', rows: 3, maxLength: 4000, value: drafts.get('trip') || '', oninput: () => drafts.set('trip', general.value) }), link = el('input', { id: 'album', type: 'text', inputMode: 'url', placeholder: 'https://', value: settings.album || '' }), shared = el('input', { type: 'checkbox', id: 'albumshare', checked: !!settings.albumShared });
+  const add = async (p, name) => { const { mile, off } = C.along(trip.route, p.lat, p.lon); if (off > 100) throw Error(`That is ${Math.round(off)} miles from your road, so it was not added.`); await store.put(tok, [stopFrom({ ...p, name }, { mile, added: true })]); await refresh(); say(name + ' added.' + (off > 3 ? ` It is about ${Math.round(off)} miles off your road. The line on the map stays the same.` : '')); };
+  const share = (t, what) => guard(async () => { const url = location.href.split('#')[0] + '#t=' + t; if (navigator.share) { try { await navigator.share({ title: document.title, url }); } catch (e) { if (e.name !== 'AbortError') throw e; } } else { try { await navigator.clipboard.writeText(url); say(what + ' link copied.'); } catch { say('Copy this link: ' + url); } } });
+  return [btn('Add a stop', () => { const nm = el('input', { type: 'text', id: 'herename', maxLength: 80 });
+      adder.replaceChildren(el('div', { className: 'box' }, placeBox('Where?', guard(async p => { if (p) await add(p, p.name); }), () => { const l = stops.filter(s => s.arrived).pop() || stops[0]; return [l.lat, l.lon]; }),
+        el('label', { for: 'herename', textContent: 'Or name the place you are at now' }), nm, btn('Use where we are', guard(async () => { const name = nm.value.trim(); if (!name) { nm.focus(); throw Error('Give the stop a name first.'); } say('Finding where you are…');
+          const g = await new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, e => no(Error(e.code === 1 ? 'Location is turned off for this page. Allow it in your browser settings.' : 'Could not find where you are. Try again outside.')), { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 }) : no(Error('This phone does not share its location.')));
+          await add({ lat: g.coords.latitude, lon: g.coords.longitude, town: await townNear(g.coords.latitude, g.coords.longitude) }, name); }), 'wide'))); adder.querySelector('input').focus(); }, 'wide', { id: 'addstop' }), adder,
+    el('label', { for: 'gnote', textContent: 'A note about the whole trip' }), general, btn('Save trip note', () => { const v = general.value.trim(); if (v) { drafts.delete('trip'); save([{ id: C.uid(), kind: 'note', text: v, at: new Date().toISOString() }], 'Note saved.'); } }, 'wide'),
+    el('h2', { textContent: 'Share' }), ...(store.shared ? [btn('Share the view-only link', share(viewTok, 'View-only'), 'main wide', { disabled: !viewTok }), el('p', { className: 'meta', textContent: viewTok ? 'Family can look but not change anything. They see towns, not exact spots, and never your planned times or where you plan to sleep. Notes and pictures you add do show.' : 'Open the full edit link to get the view-only link.' }), btn('Share the edit link', share(tok + '&v=' + viewTok, 'Edit'), 'wide'), el('p', { className: 'meta', textContent: 'Only for someone on the trip. Anyone with it can change the trip.' })]
+      : [el('p', { textContent: 'This trip is saved on this phone only, so its links will not open on other phones yet. Clearing this browser’s data erases it.' }), el('a', { className: 'btn wide', href: '#t=' + viewTok, id: 'preview', textContent: 'See what family would see' })]),
+    el('details', {}, el('summary', { textContent: 'Photo album link' }), el('label', { for: 'album', textContent: 'Shared album link' }), link, el('label', { className: 'check' }, shared, 'Show this album to people with the view-only link'), btn('Save album', guard(async () => { const v = C.albumLink(link.value); if (v === null) throw Error('That album link does not look right. It should start with https://'); await save([{ id: 'settings', kind: 'settings', album: v, albumShared: shared.checked }], 'Album saved.'); }), 'wide')),
+    el('p', {}, el('a', { href: '#', textContent: 'Start another trip' }))];
+}
+let sig = '', turn = 0;
+async function refresh(quiet) {
+  const mine = ++turn, v = await store.load(tok); if (mine !== turn) return;
+  if (!v || v.offline) { if (!quiet || !cur) { $('mapbox').hidden = true; $('below').replaceChildren(); $('app').replaceChildren(el('h1', { textContent: v ? 'No signal' : 'Trip not found' }), el('p', { textContent: v ? 'This trip is not saved on this phone yet. Open it again when you have signal.' : store.shared ? 'Check that you have the whole link.' : 'This trip was saved on a different phone or browser.' }), el('a', { href: '#', textContent: 'Plan a new trip' })); } return; }
+  if (v.view && !viewTok) viewTok = v.view; const s = JSON.stringify(v); if (quiet && (s === sig || $('below').contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) return; sig = s; cur = v; draw();
+}
+async function route() {
+  const q = new URLSearchParams(location.hash.slice(1)); tok = q.get('t') || ''; viewTok = q.get('v') || ''; cur = null; sig = ''; shown = ''; turn++; say(''); $('below').replaceChildren(); scrollTo(0, 0);
+  try { await (tok ? refresh() : home()); } catch { $('app').replaceChildren(el('h1', { textContent: 'This browser is not letting the page save' }), el('p', { textContent: 'Private browsing can cause this. Try a regular window.' })); }
+}
+addEventListener('hashchange', route);
+addEventListener('synced', e => { const p = e.detail; if (p === 'offline') store.waiting().then(n => n && say(`${n} change${n > 1 ? 's' : ''} saved on this phone. They will send when you have signal and this page is open.`, true)); else if (p) { say('One change was not accepted: ' + p, true); if (tok) refresh().catch(() => {}); } });
+const wake = () => { store.sync(); if (tok) refresh(true).catch(() => {}); };
+addEventListener('online', wake); document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); }); if (store.shared) setInterval(() => { if (!document.hidden) wake(); }, 60000);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); navigator.storage?.persist?.().catch(() => {});
+route();
