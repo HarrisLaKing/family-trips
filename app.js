@@ -163,7 +163,7 @@ function paintFinder() {
 }
 /** Put a place on the trip, in road order. The road on the map stays as planned. */
 const lastMark = () => Object.values(cur.items).filter(i => i.kind === 'note' && !i.removed && i.mile != null).sort(byTime).pop();
-async function add(p, name, more = {}, also = []) { const { mile, off } = C.along(cur.trip.route, p.lat, p.lon); if (off > 100) throw Error(`That is ${Math.round(off)} miles from your road, so it was not added.`); await store.put(tok, [...also, stopFrom({ ...p, name }, { mile, added: true, ...(p.info && { info: p.info }), ...more })]); await refresh(); say(name + ' added.' + (off > 3 ? ` It is about ${Math.round(off)} miles off your road. The line on the map stays the same.` : '')); }
+async function add(p, name, more = {}, also = [], slot = null) { const spot = C.along(cur.trip.route, p.lat, p.lon), off = spot.off, put = slot ? C.between(spot.mile, slot[0], slot[1]) : spot, mile = put.mile; if (off > 100) throw Error(`That is ${Math.round(off)} miles from your road, so it was not added.`); await store.put(tok, [...also, stopFrom({ ...p, name }, { mile, added: true, ...(p.info && { info: p.info }), ...more })]); await refresh(); say(name + ' added.' + (put.moved ? ' It is on a different part of your road, so it went there in the list.' : '') + (off > 3 ? ` It is about ${Math.round(off)} miles off your road. The line on the map stays the same.` : '')); }
 function draw() {
   const { role, trip, items } = cur, own = role === 'edit', all = Object.values(items), settings = items.settings || {}, app = $('app'), below = $('below');
   const title = own ? settings.title || trip.title : trip.title, album = C.albumLink((own ? settings.album : trip.album) || '');
@@ -192,11 +192,12 @@ function draw() {
       body.append(el('div', { className: 'row' }, s.arrived ? btn('Undo time', () => save([{ id: s.id, arrived: null }])) : s.skipped ? btn('Not skipped', () => save([{ id: s.id, skipped: false }])) : btn(s.start ? 'We left' : 'We’re here', stamp, 'main'),
         btn('Add picture', () => file.click()), own && driveLink(s.folder) ? out(driveLink(s.folder), 'Drive folder', 'btn') : '', btn('Add note', () => { openNote.add(s.id); showNote(); text.focus(); }),
         ...(s.start || s.end || s.arrived || s.skipped ? [] : [btn(s.night ? 'Staying the night ✓' : 'Stay the night', () => save([{ id: s.id, night: !s.night }]), '', { ariaPressed: String(!!s.night) }),
-          s.planned ? btn('Skip', () => save([{ id: s.id, skipped: true }], 'Skipped. It stays in the plan.')) : btn('Remove', () => save([{ id: s.id, removed: true }], 'Stop removed.')), btn('Change spot', () => change(s, swap, stops, trip))])), swap, file, box);
+          s.planned ? btn('Skip', () => save([{ id: s.id, skipped: true }], 'Skipped. It stays in the plan.')) : '', btn('Change spot', () => change(s, swap, stops, trip))]), s.start || s.end ? '' : btn('Delete stop', () => save([...freeze(stops, trip), { id: s.id, removed: true }], s.name + ' deleted. To get it back, open Removed below your stops.'))), swap, file, box);
       const showNote = () => { if (openNote.has(s.id) && !box.childElementCount) box.replaceChildren(text, btn('Save note', () => { const v = text.value.trim(); if (!v) return text.focus(); openNote.delete(s.id); drafts.delete(s.id); save([{ id: C.uid(), kind: 'note', stop: s.id, text: v, at: new Date().toISOString() }], 'Note saved.'); })); };
       showNote();
     }
     body.append(...notes(of('note'), own)); const pp = pictures(of('photo'), own); if (pp) body.append(pp);
+    if (own && !s.end) { const slot = el('div'); body.append(btn('+ Add stop after this', () => addAfter(s, slot, stops), 'between'), slot); }
     return el('div', { className: `stop ${s.arrived ? 'done' : ''} ${s.skipped ? 'skipped' : ''}` }, el('div', { className: 'dot', textContent: mark[s.id] }), body);
   };
   const parts = [el('h2', { textContent: own ? 'The plan and what really happened' : 'The trip so far' }), ...(own ? [el('p', { className: 'meta', textContent: 'Times are local to each stop, once its forecast has loaded. They count one hour at each stop and a night where you stay over, unless a stop was set up with its own.' })] : []), ...stops.map(row)];
@@ -204,6 +205,12 @@ function draw() {
   const gone = own ? all.filter(i => i.removed && (i.kind === 'stop' || i.kind === 'note' || i.kind === 'photo')) : []; if (gone.length) parts.push(el('details', { id: 'gone' }, el('summary', { textContent: `Removed (${gone.length})` }), ...gone.map(i => el('div', { className: 'found' }, el('b', { textContent: i.name || i.text?.slice(0, 80) || 'Picture, ' + when(i.at) }), el('div', { className: 'row' }, btn('Put back', () => save([{ id: i.id, removed: false }], 'It is back.')))))));
   if (own) parts.push(...tools(settings, album, stops, trip));
   below.replaceChildren(...parts); weather(); if (own) startFinder(); else endFinder();
+}
+/** Add a stop right below this one, by typing a place or from where the phone is now. */
+function addAfter(s, spot, stops) {
+  if (spot.childElementCount) return spot.replaceChildren(); const nm = el('input', { type: 'text', id: 'aftername', maxLength: 80, placeholder: 'Optional' }), slot = [s.mile, stops[stops.indexOf(s) + 1]?.mile ?? cur.trip.miles];
+  spot.replaceChildren(el('div', { className: 'box' }, placeBox('Where is the new stop?', guard(async p => { if (p) await add(p, p.name, {}, [], slot); }), () => [s.lat, s.lon]), el('p', { className: 'meta', textContent: 'Or use where you are right now:' }), el('label', { for: 'aftername', textContent: 'Name for this place' }), nm,
+    btn('Use this location', guard(async () => { say('Finding where you are…'); const p = await here(), town = await townNear(p.lat, p.lon); await add({ ...p, town }, nm.value.trim() || (town ? 'Stop near ' + town : 'Stop near mile ' + Math.round(C.along(cur.trip.route, p.lat, p.lon).mile)), {}, [], slot); }), 'main wide'), btn('Cancel', () => spot.replaceChildren(), 'wide'))); spot.querySelector('input').focus();
 }
 /** Swap a stop for another place. The old one stays in the plan as skipped, so the plan and the real trip can be compared. */
 function change(s, spot, stops, trip) {

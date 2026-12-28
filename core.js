@@ -41,6 +41,11 @@ export const plan = (stops, depart, mph) => walk(inOrder(stops), +new Date(depar
 function walk(list, t, mile, mph) {
   const out = {}; for (const s of list) { t += Math.max(0, s.mile - mile) / mph * HOUR; mile = Math.max(mile, s.mile); out[s.id] = new Date(t).toISOString(); t += stay(s, t); } return out;
 }
+/** Mile for a stop added right after another. It keeps that place in the list, unless it is really more than 25 miles outside that stretch. */
+export function between(mile, after, next) {
+  if (mile < after - 25 || mile > next + 25) return { mile, moved: true }; const edge = Math.min(.1, Math.max(0, next - after) / 2);
+  return { mile: Math.max(after + edge, Math.min(mile, next - edge)), moved: false };
+}
 /** Likely times for what's left, worked out from the last stop they marked, or a later spot on the road ({ at, mile }). */
 export function likely(stops, mph, spot) {
   const on = inOrder(stops).filter(s => !s.skipped), last = on.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop();
