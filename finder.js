@@ -1,6 +1,8 @@
 // Gas, food and rest stops near the road. The lists are files on this site, so where you are never leaves the phone.
 import * as C from './core.js';
-export const KINDS = { r: ['Rest stops', '#ffffff', 1.5], g: ['Gas', '#e8590c', 10], f: ['Fast food', '#f2c14e', 10], s: ['Restaurants', '#c2255c', 10] };
+export const KINDS = { r: ['Rest stops', '#ffffff', 1.5], g: ['Gas', '#e8590c', 10], f: ['Fast food', '#f2c14e', 10], s: ['Restaurants', '#c2255c', 10], m: ['Must see', '#7048e8', 20] };
+/** Must-see places are saved with a trip: rows of [name, lat, lon, about]. */
+export const sights = (route, items) => Object.values(items).filter(i => i.kind === 'settings' && Array.isArray(i.sights)).flatMap(i => i.sights).map(([name, lat, lon, info]) => ({ k: 'm', name, lat, lon, info, side: 0, ...C.along(route, lat, lon) })).filter(p => p.off <= KINDS.m[2]);
 const CACHE = 'family-places-1', PAD = 10;
 async function file(name) {
   const u = 'data/' + name + '.json'; let c = null; try { c = await caches.open(CACHE); const hit = await c.match(u); if (hit) return hit.json(); } catch { /* no storage: just fetch it */ }

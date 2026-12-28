@@ -34,16 +34,19 @@ export function breaks(miles, hours, every) {
 }
 export const inOrder = stops => stops.filter(s => !s.removed).sort((a, b) => (a.end - 0 || 0) - (b.end - 0 || 0) || (b.start - 0 || 0) - (a.start - 0 || 0) || a.mile - b.mile);
 /** Hours at a stop. A stop can carry its own: hours (0 = just driving through) and nightHours. */
-const stay = s => s.start || s.end ? 0 : (s.night ? s.nightHours ?? 10 : s.hours ?? 1) * HOUR;
+const stay = (s, t) => s.start || s.end ? 0 : (s.night ? s.nightHours ?? (s.tz ? morning(t, s.tz) : 10) : s.hours ?? 1) * HOUR;
+/** Where the time zone is known, a night is at least 8 hours and ends no earlier than 8 AM there. */
+function morning(t, tz) { const [h, m] = new Date(t + 8 * HOUR).toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' }).split(':').map(Number); return 8 + Math.max(0, 8 - h - m / 60); }
 export const plan = (stops, depart, mph) => walk(inOrder(stops), +new Date(depart), 0, mph);
 function walk(list, t, mile, mph) {
-  const out = {}; for (const s of list) { t += Math.max(0, s.mile - mile) / mph * HOUR; mile = Math.max(mile, s.mile); out[s.id] = new Date(t).toISOString(); t += stay(s); } return out;
+  const out = {}; for (const s of list) { t += Math.max(0, s.mile - mile) / mph * HOUR; mile = Math.max(mile, s.mile); out[s.id] = new Date(t).toISOString(); t += stay(s, t); } return out;
 }
-/** Likely times for what's left, worked out from the last stop they marked. */
-export function likely(stops, mph) {
+/** Likely times for what's left, worked out from the last stop they marked, or a later spot on the road ({ at, mile }). */
+export function likely(stops, mph, spot) {
   const on = inOrder(stops).filter(s => !s.skipped), last = on.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop();
+  if (spot && (!last || spot.at > last.arrived)) return walk(on.filter(s => !s.arrived && s.mile >= spot.mile - 3), +new Date(spot.at), spot.mile, mph);
   if (!last) return {};
-  return walk(on.filter(s => !s.arrived && s.mile >= last.mile), +new Date(last.arrived) + stay(last), last.mile, mph);
+  return walk(on.filter(s => !s.arrived && s.mile >= last.mile), +new Date(last.arrived) + stay(last, +new Date(last.arrived)), last.mile, mph);
 }
 export function albumLink(text) {
   if (!text.trim()) return '';

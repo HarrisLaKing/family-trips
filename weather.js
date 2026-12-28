@@ -10,13 +10,17 @@ export function update(stops, done) {
   const todo = [...new Set(stops.map(spot))].filter(p => Date.now() - (box[p]?.at || 0) > FRESH && Date.now() - (failed.get(p) || 0) > 3e5); if (!todo.length) return;
   busy = (async () => { 
     for (const p of todo) try {
-      let hrs = [], outside = false; const alerts = [];
-      try { const u = (await get(`${cfg.weather}/points/${p}`)).properties.forecastHourly; hrs = (await get(u)).properties.periods.map(h => [+new Date(h.endTime), h.temperature, h.probabilityOfPrecipitation?.value || 0, h.windSpeed, h.shortForecast]); } catch (e) { if (e.message !== '404') throw e; outside = true; }
+      let hrs = [], outside = false, tz = ''; const alerts = [];
+      try { const at = (await get(`${cfg.weather}/points/${p}`)).properties, u = at.forecastHourly; tz = at.timeZone || ''; hrs = (await get(u)).properties.periods.map(h => [+new Date(h.endTime), h.temperature, h.probabilityOfPrecipitation?.value || 0, h.windSpeed, h.shortForecast]); } catch (e) { if (e.message !== '404') throw e; outside = true; }
       if (!outside) for (const a of (await get(`${cfg.weather}/alerts/active?point=${p}`)).features) alerts.push([a.properties.event, +new Date(a.properties.ends || a.properties.expires)]);
-      box[p] = { at: Date.now(), hrs, alerts, outside };
+      box[p] = { at: Date.now(), hrs, alerts, outside, tz };
     } catch { failed.set(p, Date.now()); } finally { done(); }
     keep(); busy = null; if (again) { const a = again; again = null; update(...a); } })();
 }
+/** The stop's own time zone, once known. */
+export const zone = s => s.tz || box[spot(s)]?.tz || undefined;
+/** Chance of rain at a stop at a time, or 0 if not known. */
+export function rain(s, time) { const t = Math.max(+new Date(time || 0), Date.now()); return box[spot(s)]?.hrs.find(x => x[0] > t)?.[2] || 0; }
 /** One line for a stop at a time (now, if that time has passed). */
 export function line(s, time) {
   const w = box[spot(s)]; if (!w) return failed.has(spot(s)) ? 'The forecast did not load. Check weather.gov.' : 'Checking the forecast…'; if (w.outside) return 'No forecast here. It covers the U.S. only.';

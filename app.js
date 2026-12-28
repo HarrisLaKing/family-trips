@@ -10,6 +10,9 @@ const el = (t, p = {}, ...k) => { const n = document.createElement(t); for (cons
 const btn = (text, onclick, className = '', more = {}) => el('button', { type: 'button', textContent: text, onclick, className, ...more });
 let sayTimer; const say = (t, bad) => { clearTimeout(sayTimer); $('status').hidden = !t; $('status').textContent = t; $('status').className = bad ? 'bad' : ''; if (t && !bad) sayTimer = setTimeout(() => $('status').hidden = true, 6000); };
 const when = t => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const clock = (t, tz) => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: tz, timeZoneName: 'short' });
+const out = (href, textContent, className = '') => el('a', { href, textContent, className, target: '_blank', rel: 'noopener noreferrer' });
+const here = () => new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(g => ok({ lat: g.coords.latitude, lon: g.coords.longitude }), e => no(Error(e.code === 1 ? 'Location is turned off for this page. Allow it in your browser settings.' : 'Could not find where you are. Try again outside.')), { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 }) : no(Error('This phone does not share its location.')));
 const guard = f => async (...a) => { try { await f(...a); } catch (e) { say(e.message === 'offline' ? 'No signal right now. Try again in a bit.' : e.message || 'That did not save. Try again.', true); } };
 
 /* ---- a box that suggests places as you type ---- */
@@ -27,15 +30,18 @@ function placeBox(label, onpick, near, value = '') {
 }
 
 /* ---- map ---- */
-let map, lineLayer, pins, shown = '';
+let map, lineLayer, rainLayer, pins, shown = '', picking = null;
 function drawMap(line, stops) {
   $('mapbox').hidden = false; if (!window.L) return;
-  if (!map) { map = L.map('map'); L.tileLayer(cfg.tiles, { maxZoom: 18, attribution: cfg.credit }).addTo(map); lineLayer = L.layerGroup().addTo(map); pins = L.layerGroup().addTo(map); }
+  if (!map) { map = L.map('map'); L.tileLayer(cfg.tiles, { maxZoom: 18, attribution: cfg.credit }).addTo(map); lineLayer = L.layerGroup().addTo(map); rainLayer = L.layerGroup().addTo(map); map.on('click', e => { const f = picking; if (!f) return; picking = null; pins.addTo(map); fnd?.layer?.addTo(map); f({ lat: e.latlng.lat, lon: e.latlng.lng }); }); pins = L.layerGroup().addTo(map); }
   map.invalidateSize(); const pts = line.map(p => [p[0], p[1]]), sig = pts.length + '' + pts[0] + pts.at(-1);
-  if (sig !== shown) { shown = sig; lineLayer.clearLayers(); L.polyline(pts, { color: '#222', weight: 5, interactive: false }).addTo(lineLayer); map.fitBounds(pts, { padding: [24, 24] }); }
+  if (sig !== shown) { shown = sig; lineLayer.clearLayers(); rainLayer.clearLayers(); L.polyline(pts, { color: '#222', weight: 5, interactive: false }).addTo(lineLayer); map.fitBounds(pts, { padding: [24, 24] }); }
   if (pins.getLayers().some(l => l.isPopupOpen())) return; pins.clearLayers();
-  for (const s of stops) L.marker([s.lat, s.lon], { title: s.title, alt: s.title, icon: L.divIcon({ className: '', html: `<div class="pin ${s.done ? 'done' : ''}">${s.mark}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) }).bindPopup(() => el('div', {}, el('b', { textContent: s.title }), s.sub ? el('div', { textContent: s.sub }) : null)).addTo(pins);
+  for (const s of stops) L.marker([s.lat, s.lon], { title: s.title, alt: s.title, icon: L.divIcon({ className: '', html: `<div class="pin ${s.done ? 'done' : ''}">${s.mark}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) }).bindPopup(() => el('div', {}, el('b', { textContent: s.title }), s.sub ? el('div', { textContent: s.sub }) : null, s.info ? el('div', { textContent: s.info }) : null, s.go === false ? null : out(gmap(s), 'Open in Google Maps'))).addTo(pins);
 }
+/** The next tap on the map picks a spot. The dots hide until then, so none of them catches the tap. */
+function pickSpot(f) { picking = f; if (!map) return; map.closePopup(); pins.remove(); fnd?.layer?.remove(); }
+const gmap = s => `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lon}`;
 const marks = stops => { let n = 0; return Object.fromEntries(stops.map(s => [s.id, s.start ? 'A' : s.end ? 'B' : String(++n)])); };
 
 /* ---- start a trip ---- */
@@ -102,30 +108,37 @@ const byTime = (a, b) => a.at < b.at ? -1 : 1;
 /** The plan is frozen the first time something real happens, so it can be compared with later. */
 function freeze(stops, trip) { if (stops.some(s => s.planned)) return []; const p = C.plan(stops, trip.depart, trip.mph); return stops.map(s => ({ id: s.id, planned: p[s.id] })); }
 /* ---- weather: each line on the page is filled in place, so a slow forecast never redraws a half-typed note ---- */
-const SOON = 6.5 * 864e5; let wx = [];
+const SOON = 6.5 * 864e5; let wx = [], times = [];
 function weather() {
-  if (!cur) return; const near = wx.filter(w => !w.time || new Date(w.time) - Date.now() < SOON), own = cur.role === 'edit', name = s => own ? s.name : s.town;
+  if (!cur) return; for (const x of times) x.node.textContent = clock(x.t, W.zone(x.stop)) + (x.extra || ''); const near = wx.filter(w => !w.time || new Date(w.time) - Date.now() < SOON), own = cur.role === 'edit', name = s => own ? s.name : s.town;
   for (const w of wx) { const now = !w.time || new Date(w.time) <= new Date(); w.node.textContent = (now ? 'Weather now: ' : 'Weather then: ') + (near.includes(w) ? W.line(w.stop, w.time) : 'the forecast shows up about 6 days before you get there.'); }
   const box = $('alerts'); if (box) { const list = W.alerts(near.map(w => w.stop), name); box.hidden = !list.length; box.replaceChildren(el('b', { textContent: 'Weather warnings now' }), ...list.map(([ev, ends, at]) => el('p', { textContent: `${ev} until ${when(ends)}: ${at.join('; ')}` })), el('a', { href: 'https://www.weather.gov', target: '_blank', rel: 'noopener noreferrer', textContent: 'Read more at weather.gov' })); }
-  W.update(near.map(w => w.stop), weather);
+  drawRain(); W.update(near.map(w => w.stop), weather);
+}
+/** Blue where rain is 40% or more likely around the time they get there. */
+function drawRain() {
+  const note = $('rainnote'); if (!rainLayer || !cur || cur.role !== 'edit') return; rainLayer.clearLayers(); const list = wx.filter(w => w.time).sort((a, b) => a.stop.mile - b.stop.mile), wet = w => W.rain(w.stop, w.time) >= 40; let any = false;
+  for (let i = 1; i < list.length; i++) { const a = list[i - 1], b = list[i], mid = (a.stop.mile + b.stop.mile) / 2; for (const [on, f, t] of [[wet(a), a.stop.mile, mid], [wet(b), mid, b.stop.mile]]) if (on) { any = true; L.polyline(cur.trip.route.filter(p => p[2] >= f - 1 && p[2] <= t + 1).map(p => [p[0], p[1]]), { color: '#0b4f8a', weight: 11, opacity: .75, interactive: false }).addTo(rainLayer); } }
+  if (note) note.hidden = !any;
 }
 /* ---- gas, food and rest stops: edit link only, and kept outside #below so a redraw doesn't close it ---- */
 let fnd = null; const about = n => n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString();
-function endFinder() { if (fnd?.watch != null) navigator.geolocation.clearWatch(fnd.watch); fnd?.layer?.remove(); fnd = null; $('find').hidden = true; $('find').replaceChildren(); }
+function endFinder() { if (fnd?.watch != null) navigator.geolocation.clearWatch(fnd.watch); fnd?.layer?.remove(); fnd?.dot?.remove(); fnd = null; if (picking) { picking = null; pins?.addTo(map); } $('find').hidden = true; $('find').replaceChildren(); }
 function startFinder() {
-  if (fnd) return paintFinder(); const f = fnd = { all: [], on: { r: true, g: true }, ahead: true, more: {}, here: null, watch: null, state: '', msg: el('p', { className: 'meta' }), list: el('div') };
-  const toggles = Object.entries(F.KINDS).map(([k, [name]]) => { const b = btn(name, () => { f.on[k] = !f.on[k]; b.setAttribute('aria-pressed', String(!!f.on[k])); paintFinder(); }, '', { 'aria-pressed': String(!!f.on[k]) }); return b; });
+  if (fnd) return paintFinder(); const f = fnd = { all: [], on: Object.fromEntries([...(localStorage['family-trips-kinds'] ?? 'rg')].map(k => [k, true])), ahead: true, more: {}, here: null, watch: null, state: '', msg: el('p', { className: 'meta' }), list: el('div') };
+  f.sights = F.sights(cur.trip.route, cur.items); f.kinds = Object.entries(F.KINDS).filter(([k]) => k !== 'm' || f.sights.length);
+  const toggles = f.kinds.map(([k, [name, color]]) => { const b = btn(name, () => { f.on[k] = !f.on[k]; localStorage['family-trips-kinds'] = Object.keys(f.on).filter(x => f.on[x]).join(''); b.setAttribute('aria-pressed', String(!!f.on[k])); paintFinder(); }, '', { 'aria-pressed': String(!!f.on[k]) }); const i = el('i', { className: 'swatch' }); i.style.background = color; b.prepend(i); return b; });
   const where = btn('Show where we are', () => {
-    if (f.watch != null) { navigator.geolocation.clearWatch(f.watch); f.watch = f.here = null; where.textContent = 'Show where we are'; return paintFinder(); }
+    if (f.watch != null) { navigator.geolocation.clearWatch(f.watch); f.watch = f.here = null; f.dot?.remove(); f.dot = null; where.textContent = 'Show where we are'; return paintFinder(); }
     if (!navigator.geolocation) return say('This phone does not share its location.', true); where.textContent = 'Finding where you are…';
-    f.watch = navigator.geolocation.watchPosition(g => { const p = [g.coords.latitude, g.coords.longitude]; if (f !== fnd) return; where.textContent = 'Stop showing where we are'; if (f.here && C.dist(f.here, p) < .5) return; f.here = p; paintFinder(); },
+    f.watch = navigator.geolocation.watchPosition(g => { const p = [g.coords.latitude, g.coords.longitude]; if (f !== fnd) return; where.textContent = 'Stop showing where we are'; if (map) { if (f.dot) f.dot.setLatLng(p); else { f.dot = L.circleMarker(p, { radius: 10, color: '#fff', weight: 4, fillColor: '#1a66d9', fillOpacity: 1 }).bindPopup('You are here').addTo(map); map.setView(p, 11); } } if (f.here && C.dist(f.here, p) < .5) return; f.here = p; paintFinder(); },
       e => { if (f !== fnd || f.here && e.code !== 1) return; navigator.geolocation.clearWatch(f.watch); f.watch = f.here = null; where.textContent = 'Show where we are'; say(e.code === 1 ? 'Location is turned off for this page. Allow it in your browser settings.' : 'Could not find where you are. Try again outside.', true); paintFinder(); }, { enableHighAccuracy: true, timeout: 30000, maximumAge: 30000 });
   });
   const ahead = el('input', { type: 'checkbox', checked: true, onchange: () => { f.ahead = ahead.checked; paintFinder(); } });
-  f.box = el('details', { ontoggle: () => f.box.open ? loadFinder() : paintFinder() }, el('summary', { textContent: 'Find gas, food and rest stops' }), el('div', { className: 'row' }, ...toggles), el('div', { className: 'row' }, where), el('label', { className: 'check' }, ahead, 'Only what is ahead of us'), f.msg, f.list);
+  f.box = el('details', { ontoggle: () => f.box.open ? loadFinder() : paintFinder() }, el('summary', { textContent: f.sights.length ? 'Find gas, food, rest stops and sights' : 'Find gas, food and rest stops' }), el('div', { className: 'row' }, ...toggles), el('div', { className: 'row' }, where, btn('Show whole route', () => map?.fitBounds(cur.trip.route.map(p => [p[0], p[1]]), { padding: [24, 24] }))), el('label', { className: 'check' }, ahead, 'Only what is ahead of us'), f.msg, f.list);
   $('find').replaceChildren(f.box); $('find').hidden = false;
 }
-const fromMile = () => { const r = cur.trip.route, last = Object.values(cur.items).filter(i => i.kind === 'stop' && i.arrived && !i.removed).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop(), base = last ? last.mile : 0; if (!fnd.here) return { mile: base, off: 0, name: last ? last.name : 'your start' };
+const fromMile = () => { const r = cur.trip.route, last = Object.values(cur.items).filter(i => i.kind === 'stop' && i.arrived && !i.removed).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop(), m = lastMark(), late = m && (!last || m.at > last.arrived), base = late ? m.mile : last ? last.mile : 0; if (!fnd.here) return { mile: base, off: 0, name: late ? 'the last spot you marked' : last ? last.name : 'your start' };
   const rest = r.filter(p => p[2] >= base - 5), a = rest.length > 1 ? C.along(rest, ...fnd.here) : null; return a && a.off < 10 ? a : C.along(r, ...fnd.here); };
 async function loadFinder() {
   const f = fnd; if (f.state === 'loading' || f.state === 'done') return paintFinder(); f.state = 'loading'; f.all = []; f.part = ''; paintFinder(); let shownAt = 0;
@@ -134,47 +147,49 @@ async function loadFinder() {
 }
 function paintFinder() {
   const f = fnd; if (!f || !cur) return; if (!f.box.open) { f.layer?.remove(); f.layer = null; return; }
-  const from = fromMile(), cost = p => Math.abs(p.mile - from.mile) + p.off, near = f.all.filter(p => f.on[p.k] && (!f.ahead || p.mile >= from.mile - .3)).sort((a, b) => cost(a) - cost(b));
+  const from = fromMile(), cost = p => Math.abs(p.mile - from.mile) + p.off, near = [...f.all, ...f.sights].filter(p => f.on[p.k] && (!f.ahead || p.mile >= from.mile - .3 && p.side >= 0)).sort((a, b) => cost(a) - cost(b));
   f.msg.textContent = f.state === 'loading' ? 'Loading places near your road…' + f.part : (f.state === 'failed' ? 'The list needs signal the first time.' : f.state === 'part' ? 'Some of the list did not load.' : 'The list is saved on this phone for when there is no signal.') + (f.here ? from.off > 10 ? ` You are about ${about(from.off)} miles off the planned road, so miles count from the nearest spot on it.` : ' Miles count from where you are.' : ` Miles count from ${from.name}.`);
-  const next = near.find(p => p.k === 'r' && p.mile >= from.mile && p.side >= 0 && F.restrooms(p.info));
-  const row = p => { const gap = p.mile - from.mile, adding = btn('Add as a stop', guard(async () => { adding.disabled = true; try { await add({ lat: p.lat, lon: p.lon, town: await townNear(p.lat, p.lon) }, p.name); } finally { adding.disabled = false; } }));
+  const rests = f.all.filter(p => p.k === 'r' && p.mile >= from.mile && p.side >= 0).sort((a, b) => a.mile - b.mile), first = rests[0], next = rests.find(p => F.restrooms(p.info));
+  const row = p => { const gap = p.mile - from.mile, adding = btn('Add as a stop', guard(async () => { adding.disabled = true; try { await add({ lat: p.lat, lon: p.lon, town: await townNear(p.lat, p.lon), info: p.info }, p.name); } finally { adding.disabled = false; } }));
     return el('div', { className: 'found' }, el('b', { textContent: p.name }), el('div', { textContent: `${Math.abs(gap) < .3 ? 'Right here' : `${about(Math.abs(gap))} miles ${gap < 0 ? 'back' : 'ahead'}`}${p.k === 'r' ? '' : p.off < .3 ? ', by the road' : `, about ${about(p.off)} off the road`}` }), p.k === 'r' ? el('div', { textContent: p.side > 0 ? 'On your side going out' : p.side < 0 ? 'Other side of the highway going out' : 'Check which side it is on' }) : null, p.info ? el('div', { className: 'meta', textContent: p.info }) : null,
       el('div', { className: 'row' }, el('a', { className: 'btn', href: `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`, target: '_blank', rel: 'noopener noreferrer', textContent: 'Directions' }), adding)); };
-  f.list.replaceChildren(...(f.state === 'failed' || f.state === 'part' ? [btn('Try again', loadFinder, 'wide')] : []), ...(next ? [el('p', { id: 'nextrest' }, el('b', { textContent: 'Next with restrooms: ' }), `${next.name}, ${about(next.mile - from.mile)} miles`)] : []),
-    ...Object.entries(F.KINDS).filter(([k]) => f.on[k]).flatMap(([k, [name]]) => { const all = near.filter(p => p.k === k), n = f.more[k] || 5; return [el('h3', { textContent: name }), ...(all.length ? all.slice(0, n).map(row) : [el('p', { className: 'meta', textContent: f.state === 'loading' ? 'Looking…' : 'None found.' })]), all.length > n ? btn('Show more ' + name.toLowerCase(), () => { f.more[k] = n + 10; paintFinder(); }, 'wide') : null].filter(Boolean); }),
+  f.list.replaceChildren(...(f.state === 'failed' || f.state === 'part' ? [btn('Try again', loadFinder, 'wide')] : []), ...(first && first !== next ? [el('p', {}, el('b', { textContent: 'Next rest stop: ' }), `${first.name}, ${about(first.mile - from.mile)} miles. ${first.info}`)] : []), ...(next ? [el('p', { id: 'nextrest' }, el('b', { textContent: 'Next with restrooms: ' }), `${next.name}, ${about(next.mile - from.mile)} miles`)] : []),
+    ...f.kinds.filter(([k]) => f.on[k]).flatMap(([k, [name]]) => { const all = near.filter(p => p.k === k), n = f.more[k] || 5; return [el('h3', { textContent: name }), ...(all.length ? all.slice(0, n).map(row) : [el('p', { className: 'meta', textContent: f.state === 'loading' ? 'Looking…' : 'None found.' })]), all.length > n ? btn('Show more ' + name.toLowerCase(), () => { f.more[k] = n + 10; paintFinder(); }, 'wide') : null].filter(Boolean); }),
     el('p', { className: 'meta', textContent: 'From OpenStreetMap, which volunteers keep up. Hours and restrooms can be wrong, and places close. Miles off the road are straight-line.' }));
-  if (!map || f.layer?.getLayers().some(l => l.isPopupOpen())) return; f.layer?.remove(); f.canvas ||= L.canvas({ padding: .3 });
+  if (!map || picking || f.layer?.getLayers().some(l => l.isPopupOpen())) return; f.layer?.remove(); f.canvas ||= L.canvas({ padding: .3 });
   f.layer = L.layerGroup(Object.keys(F.KINDS).flatMap(k => near.filter(p => p.k === k).slice(0, 100)).map(p => L.circleMarker([p.lat, p.lon], { renderer: f.canvas, radius: 8, color: '#1b1b1b', weight: 2, fillColor: F.KINDS[p.k][1], fillOpacity: 1 }).bindPopup(() => el('div', {}, el('b', { textContent: p.name }), el('div', { textContent: F.KINDS[p.k][0] }), p.info ? el('div', { textContent: p.info }) : null))));
-  if (f.here) f.layer.addLayer(L.circleMarker(f.here, { radius: 9, color: '#fff', weight: 3, fillColor: '#1a66d9', fillOpacity: 1 }).bindPopup('You are here')); f.layer.addTo(map);
+  f.layer.addTo(map);
 }
 /** Put a place on the trip, in road order. The road on the map stays as planned. */
-async function add(p, name) { const { mile, off } = C.along(cur.trip.route, p.lat, p.lon); if (off > 100) throw Error(`That is ${Math.round(off)} miles from your road, so it was not added.`); await store.put(tok, [stopFrom({ ...p, name }, { mile, added: true })]); await refresh(); say(name + ' added.' + (off > 3 ? ` It is about ${Math.round(off)} miles off your road. The line on the map stays the same.` : '')); }
+const lastMark = () => Object.values(cur.items).filter(i => i.kind === 'note' && !i.removed && i.mile != null).sort(byTime).pop();
+async function add(p, name, more = {}) { const { mile, off } = C.along(cur.trip.route, p.lat, p.lon); if (off > 100) throw Error(`That is ${Math.round(off)} miles from your road, so it was not added.`); await store.put(tok, [stopFrom({ ...p, name }, { mile, added: true, ...(p.info && { info: p.info }), ...more })]); await refresh(); say(name + ' added.' + (off > 3 ? ` It is about ${Math.round(off)} miles off your road. The line on the map stays the same.` : '')); }
 function draw() {
   const { role, trip, items } = cur, own = role === 'edit', all = Object.values(items), settings = items.settings || {}, app = $('app'), below = $('below');
   const title = own ? settings.title || trip.title : trip.title, album = C.albumLink((own ? settings.album : trip.album) || '');
   const stops = own ? C.inOrder(all.filter(i => i.kind === 'stop')) : all.filter(i => i.kind === 'stop').sort((a, b) => a.order - b.order), mark = marks(stops);
-  const started = stops.some(s => s.planned), planned = own ? (started ? {} : C.plan(stops, trip.depart, trip.mph)) : {}, soon = own ? C.likely(stops, trip.mph) : {};
+  const started = stops.some(s => s.planned), planned = own ? (started ? {} : C.plan(stops, trip.depart, trip.mph)) : {}, mk = own ? lastMark() : null, soon = own ? C.likely(stops, trip.mph, mk) : {};
   const at = i => all.filter(x => !x.removed && x.kind === i).sort(byTime), allNotes = at('note'), allPics = at('photo'), last = stops.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop();
-  document.title = title; wx = [];
+  document.title = title; wx = []; times = [];
   app.replaceChildren(el('h1', { textContent: title }), el('p', { textContent: !last ? 'Not started yet.' : last.end ? `Made it. Arrived ${when(last.arrived)}.` : last.start ? `On the road since ${when(last.arrived)}.` : `Last stop: ${own ? last.name : last.town}, ${when(last.arrived)}.` }),
-    ...(cur.stale ? [el('p', { className: 'meta', textContent: 'No signal, so this is the last copy saved on this phone.' })] : []),
+    ...(own ? [progress(stops, last, mk, trip)] : []), ...(cur.stale ? [el('p', { className: 'meta', textContent: 'No signal, so this is the last copy saved on this phone.' })] : []),
     ...(album ? [el('a', { className: 'btn wide', href: album, target: '_blank', rel: 'noopener noreferrer', textContent: own ? 'Open our album to add photos' : 'See the photo album' })] : []));
   app.append(el('div', { className: 'box', id: 'alerts', hidden: true }));
+  if (own) app.append(el('p', { className: 'meta', id: 'rainnote', hidden: true, textContent: 'Thick blue on the map: 40% or higher chance of rain around the time you get there.' }));
   if (cur.refused?.length) app.append(el('div', { className: 'box', id: 'refused' }, el('b', { textContent: 'Not saved for everyone' }), ...cur.refused.map(r => el('div', {}, el('p', { textContent: `${r.picture ? 'A picture' : r.text ? 'Note: ' + r.text : 'A change'}. ${r.why}` }),
     el('div', { className: 'row' }, btn('Try again', guard(async () => { await store.retry(r.n); await refresh(); })), btn('Discard', guard(async () => { await store.discard(r.n); await refresh(); })))))));
-  drawMap(own ? trip.route : trip.routePublic, stops.map(s => ({ ...s, mark: mark[s.id], title: own ? s.name : s.town, done: !!s.arrived, sub: s.arrived ? when(s.arrived) : '' })));
+  drawMap(own ? trip.route : trip.routePublic, stops.map(s => ({ ...s, mark: mark[s.id], title: own ? s.name : s.town, done: !!s.arrived, sub: s.arrived ? clock(s.arrived, W.zone(s)) : '' })).concat(mk ? [{ lat: mk.lat, lon: mk.lon, mark: 'US', title: 'Where we last marked', sub: when(mk.at) }] : []));
   const mine = s => k => (k === 'note' ? allNotes : allPics).filter(x => x.stop === s.id);
   const row = s => {
-    const of = mine(s), dl = el('dl', { className: 'times' }), line = (a, b) => dl.append(el('dt', { textContent: a }), el('dd', { textContent: b }));
-    if (own) { const p = s.planned || planned[s.id]; line('Plan', p ? when(p) : 'Not in the plan'); if (s.arrived) line('Real', when(s.arrived)); else if (s.skipped) line('Real', 'Skipped'); else if (soon[s.id]) line('Likely', new Date(soon[s.id]) < new Date() ? 'Any time now' : when(soon[s.id])); } else if (s.arrived) line(s.start ? 'Left' : 'Arrived', when(s.arrived));
+    const of = mine(s), dl = el('dl', { className: 'times' }), line = (a, b, extra) => { const node = el('dd', b instanceof Date ? {} : { textContent: b }); if (b instanceof Date) times.push({ node, t: b, stop: s, extra }); dl.append(el('dt', { textContent: a }), node); };
+    if (own) { const p = s.planned || planned[s.id]; line('Plan', p ? new Date(p) : 'Not in the plan'); if (s.arrived) line('Real', new Date(s.arrived), gap(s.arrived, p)); else if (s.skipped) line('Real', 'Skipped'); else if (soon[s.id]) line('Likely', new Date(soon[s.id]) < new Date() ? 'Any time now' : new Date(soon[s.id])); } else if (s.arrived) line(s.start ? 'Left' : 'Arrived', new Date(s.arrived));
     const node = !s.skipped && (!s.arrived || s === last) ? el('div', { className: 'wx' }) : null; if (node) wx.push({ stop: s, node, time: own && !s.arrived ? soon[s.id] || s.planned || planned[s.id] : null });
-    const box = el('div'), body = el('div', {}, el('b', { textContent: own ? s.name : s.town }), dl, node, own && s.night ? el('div', { className: 'meta', textContent: 'Staying the night' }) : null);
+    const box = el('div'), body = el('div', {}, el('b', { textContent: own ? s.name : s.town }), dl, node, own && s.night ? el('div', { className: 'meta', textContent: 'Staying the night' }) : null, own && s.info ? el('div', { textContent: s.info }) : null, el('div', { className: 'links' }, out(gmap(s), 'Open in Google Maps'), own && s.tel ? el('a', { href: 'tel:' + s.tel, textContent: 'Call ' + s.tel }) : null));
     if (own) {
       const text = el('textarea', { rows: 3, maxLength: 4000, value: drafts.get(s.id) || '', oninput: () => drafts.set(s.id, text.value), 'aria-label': 'Note for ' + s.name }), file = el('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-label': 'Add picture to ' + s.name });
       file.onchange = guard(async () => { const f = file.files[0]; if (!f) return; say('Adding your picture…'); const image = await shrink(f), item = { id: C.uid(), kind: 'photo', stop: s.id, at: new Date().toISOString() }; await store.addPhoto(tok, item, image); pics.set(item.id, image); await refresh(); say('Picture added.'); });
       const stamp = () => save([...freeze(stops, trip), { id: s.id, arrived: new Date().toISOString(), skipped: false }], s.start ? 'Have a good trip.' : 'Marked.');
       body.append(el('div', { className: 'row' }, s.arrived ? btn('Undo time', () => save([{ id: s.id, arrived: null }])) : s.skipped ? btn('Not skipped', () => save([{ id: s.id, skipped: false }])) : btn(s.start ? 'We left' : 'We’re here', stamp, 'main'),
-        btn('Add picture', () => file.click()), btn('Add note', () => { openNote.add(s.id); showNote(); text.focus(); }),
+        btn('Add picture', () => file.click()), own && driveLink(s.folder) ? out(driveLink(s.folder), 'Drive folder', 'btn') : '', btn('Add note', () => { openNote.add(s.id); showNote(); text.focus(); }),
         ...(s.start || s.end || s.arrived || s.skipped ? [] : [btn(s.night ? 'Staying the night ✓' : 'Stay the night', () => save([{ id: s.id, night: !s.night }]), '', { ariaPressed: String(!!s.night) }),
           s.planned ? btn('Skip', () => save([{ id: s.id, skipped: true }], 'Skipped. It stays in the plan.')) : btn('Remove', () => save([{ id: s.id, removed: true }], 'Stop removed.'))])), file, box);
       const showNote = () => { if (openNote.has(s.id) && !box.childElementCount) box.replaceChildren(text, btn('Save note', () => { const v = text.value.trim(); if (!v) return text.focus(); openNote.delete(s.id); drafts.delete(s.id); save([{ id: C.uid(), kind: 'note', stop: s.id, text: v, at: new Date().toISOString() }], 'Note saved.'); })); };
@@ -183,23 +198,33 @@ function draw() {
     body.append(...notes(of('note'), own)); const pp = pictures(of('photo'), own); if (pp) body.append(pp);
     return el('div', { className: `stop ${s.arrived ? 'done' : ''} ${s.skipped ? 'skipped' : ''}` }, el('div', { className: 'dot', textContent: mark[s.id] }), body);
   };
-  const parts = [el('h2', { textContent: own ? 'The plan and what really happened' : 'The trip so far' }), ...(own ? [el('p', { className: 'meta', textContent: 'Times are in this phone’s time zone. They count one hour at each stop and ten where you stay the night, unless a stop was set up with its own.' })] : []), ...stops.map(row)];
+  const parts = [el('h2', { textContent: own ? 'The plan and what really happened' : 'The trip so far' }), ...(own ? [el('p', { className: 'meta', textContent: 'Times are local to each stop, once its forecast has loaded. They count one hour at each stop and a night where you stay over, unless a stop was set up with its own.' })] : []), ...stops.map(row)];
   const loose = [...notes(allNotes.filter(n => !n.stop), own)]; if (loose.length) parts.push(el('h2', { textContent: 'Notes' }), ...loose);
+  const gone = own ? all.filter(i => i.removed && (i.kind === 'stop' || i.kind === 'note' || i.kind === 'photo')) : []; if (gone.length) parts.push(el('details', { id: 'gone' }, el('summary', { textContent: `Removed (${gone.length})` }), ...gone.map(i => el('div', { className: 'found' }, el('b', { textContent: i.name || i.text?.slice(0, 80) || 'Picture, ' + when(i.at) }), el('div', { className: 'row' }, btn('Put back', () => save([{ id: i.id, removed: false }], 'It is back.')))))));
   if (own) parts.push(...tools(settings, album, stops, trip));
   below.replaceChildren(...parts); weather(); if (own) startFinder(); else endFinder();
 }
+/** Only a Google Drive folder address, so a trip can't carry any other kind of link here. */
+const driveLink = id => /^[\w-]{20,60}$/.test(id || '') ? 'https://drive.google.com/drive/folders/' + id : '';
+const gap = (real, plan) => { if (!plan) return ''; const m = Math.round((new Date(real) - new Date(plan)) / 6e4), n = Math.abs(m); return n < 5 ? ' (on time)' : ` (${n >= 60 ? Math.floor(n / 60) + ' hr ' : ''}${n % 60} min ${m > 0 ? 'later' : 'earlier'})`; };
+function progress(stops, last, mk, trip) { const m = mk && (!last || mk.at > last.arrived) ? mk.mile : last ? last.mile : 0, next = stops.find(s => !s.arrived && !s.skipped && s.mile > m + (m ? 1 : 0)); return el('p', { id: 'progress', textContent: `Mile ${Math.round(m).toLocaleString()} of ${Math.round(trip.miles).toLocaleString()}.${next ? ` Next: ${next.name}, ${Math.round(next.mile - m).toLocaleString()} miles.` : ''}` }); }
+const QUESTIONS = { arrive: 'What time did we really get to each stop?', gas: 'What did gas cost in total?', room: 'What did the room cost? Would we stay there again?', shower: 'Which showers were good? Which would we skip?', night: 'What was hard about driving at night?', forgot: 'What did we forget to pack?', best: 'What was the best part?', change: 'What would we change?' };
 function tools(settings, album, stops, trip) {
+  const who = el('input', { type: 'text', id: 'who', maxLength: 40, value: localStorage['family-trips-who'] || '', oninput: () => localStorage['family-trips-who'] = who.value.trim() }), signed = t => who.value.trim() ? who.value.trim() + ': ' + t : t, night = el('input', { type: 'checkbox', id: 'addnight' }), nights = () => night.checked ? { night: true } : {}, saved = cur.items.answers || {};
+  const post = async text => { const i = { id: C.uid(), kind: 'note', text: signed(text), at: new Date().toISOString() }; await store.put(tok, [i]); await refresh(); };
+  const mark = guard(async () => { say('Finding where you are…'); const p = await here(), { mile, off } = C.along(trip.route, p.lat, p.lon), town = await townNear(p.lat, p.lon); await store.put(tok, [...freeze(stops, trip), { id: C.uid(), kind: 'note', text: signed(town ? 'We are near ' + town + '.' : 'Still on the road.'), at: new Date().toISOString(), lat: p.lat, lon: p.lon, ...(off <= 25 && { mile }) }]); await refresh(); say(off <= 25 ? 'Marked. The times below now start from here.' : 'Marked. You are too far off the planned road to update the times.'); });
   const adder = el('div'), general = el('textarea', { id: 'gnote', rows: 3, maxLength: 4000, value: drafts.get('trip') || '', oninput: () => drafts.set('trip', general.value) }), link = el('input', { id: 'album', type: 'text', inputMode: 'url', placeholder: 'https://', value: settings.album || '' }), shared = el('input', { type: 'checkbox', id: 'albumshare', checked: !!settings.albumShared });
   const share = (t, what) => guard(async () => { const url = location.href.split('#')[0] + '#t=' + t; if (navigator.share) { try { await navigator.share({ title: document.title, url }); } catch (e) { if (e.name !== 'AbortError') throw e; } } else { try { await navigator.clipboard.writeText(url); say(what + ' link copied.'); } catch { say('Copy this link: ' + url); } } });
   return [btn('Add a stop', () => { const nm = el('input', { type: 'text', id: 'herename', maxLength: 80 });
-      adder.replaceChildren(el('div', { className: 'box' }, placeBox('Where?', guard(async p => { if (p) await add(p, p.name); }), () => { const l = stops.filter(s => s.arrived).pop() || stops[0]; return [l.lat, l.lon]; }),
-        el('label', { for: 'herename', textContent: 'Or name the place you are at now' }), nm, btn('Use where we are', guard(async () => { const name = nm.value.trim(); if (!name) { nm.focus(); throw Error('Give the stop a name first.'); } say('Finding where you are…');
-          const g = await new Promise((ok, no) => navigator.geolocation ? navigator.geolocation.getCurrentPosition(ok, e => no(Error(e.code === 1 ? 'Location is turned off for this page. Allow it in your browser settings.' : 'Could not find where you are. Try again outside.')), { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 }) : no(Error('This phone does not share its location.')));
-          await add({ lat: g.coords.latitude, lon: g.coords.longitude, town: await townNear(g.coords.latitude, g.coords.longitude) }, name); }), 'wide'))); adder.querySelector('input').focus(); }, 'wide', { id: 'addstop' }), adder,
-    el('label', { for: 'gnote', textContent: 'A note about the whole trip' }), general, btn('Save trip note', () => { const v = general.value.trim(); if (v) { drafts.delete('trip'); save([{ id: C.uid(), kind: 'note', text: v, at: new Date().toISOString() }], 'Note saved.'); } }, 'wide'),
+      adder.replaceChildren(el('div', { className: 'box' }, placeBox('Where?', guard(async p => { if (p) await add(p, p.name, nights()); }), () => { const l = stops.filter(s => s.arrived).pop() || stops[0]; return [l.lat, l.lon]; }), el('label', { className: 'check' }, night, 'Staying the night there'),
+        el('label', { for: 'herename', textContent: 'Or name a place, then say where it is' }), nm, btn('Use where we are', guard(async () => { const name = nm.value.trim(); if (!name) { nm.focus(); throw Error('Give the stop a name first.'); } say('Finding where you are…'); const p = await here(); await add({ ...p, town: await townNear(p.lat, p.lon) }, name, nights()); }), 'wide'),
+        btn('Pick on the map', () => { const name = nm.value.trim(); if (!name) { nm.focus(); return say('Give the stop a name first.', true); } const more = nights(); pickSpot(guard(async p => add({ ...p, town: await townNear(p.lat, p.lon) }, name, more))); $('mapbox').scrollIntoView({ block: 'start' }); say('Tap the map where the stop is.'); }, 'wide'))); adder.querySelector('input').focus(); }, 'wide', { id: 'addstop' }), adder,
+    el('h2', { textContent: 'Add to the trip' }), driveLink(settings.folder) ? out(driveLink(settings.folder), 'Add photos and videos in Google Drive', 'btn wide') : '', el('label', { for: 'who', textContent: 'Your name (optional)' }), who, btn('Mark where we are', mark, 'main wide', { id: 'markhere' }), el('p', { className: 'meta', textContent: 'Your spot is only saved when you tap. Family sees the nearest town, not the spot.' }),
+    el('label', { for: 'gnote', textContent: 'A note about the whole trip' }), general, btn('Save trip note', () => { const v = general.value.trim(); if (v) { drafts.delete('trip'); guard(async () => { await post(v); say('Note saved.'); })(); } }, 'wide'),
     el('h2', { textContent: 'Share' }), ...(store.shared ? [btn('Share the view-only link', share(viewTok, 'View-only'), 'main wide', { disabled: !viewTok }), el('p', { className: 'meta', textContent: viewTok ? 'Family can look but not change anything. They see towns, not exact spots, and never your planned times or where you plan to sleep. Notes and pictures you add do show.' : 'Open the full edit link to get the view-only link.' }), btn('Share the edit link', share(tok + '&v=' + viewTok, 'Edit'), 'wide'), el('p', { className: 'meta', textContent: 'Only for someone on the trip. Anyone with it can change the trip.' })]
       : [el('p', { textContent: 'This trip is saved on this phone only, so its links will not open on other phones yet. Clearing this browser’s data erases it.' }), el('a', { className: 'btn wide', href: '#t=' + viewTok, id: 'preview', textContent: 'See what family would see' })]),
     el('details', {}, el('summary', { textContent: 'Photo album link' }), el('label', { for: 'album', textContent: 'Shared album link' }), link, el('label', { className: 'check' }, shared, 'Show this album to people with the view-only link'), btn('Save album', guard(async () => { const v = C.albumLink(link.value); if (v === null) throw Error('That album link does not look right. It should start with https://'); await save([{ id: 'settings', kind: 'settings', album: v, albumShared: shared.checked }], 'Album saved.'); }), 'wide')),
+    el('details', { id: 'nexttime' }, el('summary', { textContent: 'For next time' }), el('p', { className: 'meta', textContent: 'Only people with the edit link see these.' }), ...Object.entries(QUESTIONS).flatMap(([k, q]) => { const a = el('textarea', { id: 'q-' + k, rows: 2, maxLength: 1200, value: drafts.get('q-' + k) ?? saved[k] ?? '', oninput: () => drafts.set('q-' + k, a.value), onchange: guard(async () => { const v = a.value.trim(); await store.put(tok, [{ id: 'answers', kind: 'settings', [k]: v }]); drafts.delete('q-' + k); (cur.items.answers ||= {})[k] = v; say('Saved.'); }) }); return [el('label', { for: 'q-' + k, textContent: q }), a]; })),
     el('p', {}, el('a', { href: '#', textContent: 'Start another trip' }))];
 }
 let sig = '', turn = 0;

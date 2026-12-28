@@ -12,10 +12,11 @@ The first couple sets up a trip on their own phones without help. Write down eve
 - Trips outside the United States, routes over about 900 miles, trips crossing the date line.
 
 ## Known limits
+- Must-see places show only on a trip that has them saved (`sights` in a settings item). There is no national list yet, and no screen to add them.
+- Pictures put in a linked Drive folder don't show on the page.
 - Gas, food and rest stops are as good as OpenStreetMap: hours and restrooms can be wrong. The side of the road is for the trip out only.
 - Weather covers the stops, not the road between them, and only the U.S.
 - A stop added during the trip doesn't redraw the road.
-- Times show in the phone's time zone, not the stop's.
 - Suggested stops are a town near the 4-hour mark, not a checked rest stop or gas station.
 - A trip can't be deleted yet.
 - Left out on purpose: accounts, payments, ratings.

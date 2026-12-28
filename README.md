@@ -25,6 +25,8 @@ What someone writes in a note, or what a picture shows, is not checked.
 The lists in `data/` cover the whole U.S. and come from OpenStreetMap. The page loads only the pieces near the road, matches them to the route on the phone, and keeps them for when there is no signal. A person's location is never sent. Only the edit link has this.
 Rest stops show within 1.5 miles of the road, the rest within 10. "On your side" is worked out from which way traffic runs beside the rest stop, for the trip out. To refresh the lists, follow the note at the top of `tools/build_places.py`, then change the cache name `family-places-1` in `finder.js` so phones load the new ones.
 
+A trip can also carry its own must-see places, stop details, phone numbers and Drive folder links. They are saved with the trip, never in this repo, and only the edit link gets them.
+
 ## Weather
 Forecasts and warnings come from the U.S. National Weather Service (free, U.S. only, about 6 days ahead), asked about each stop rounded to two decimals. The edit link shows weather for when they should arrive. The view-only link shows weather now, so it gives no planned times away. It covers the stops, not the road between them.
 
