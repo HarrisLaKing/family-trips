@@ -1,4 +1,4 @@
-import test from 'node:test'; import assert from 'node:assert/strict'; import * as C from '../core.js';
+import test from 'node:test'; import assert from 'node:assert/strict'; import * as C from '../core.js'; import * as F from '../finder.js';
 const route = [[40, -100, 0], [40, -99, 53], [40, -98, 106]];
 const stop = (id, mile, x = {}) => ({ id, kind: 'stop', name: id + ' 12 Elm St', town: 'Town ' + id, lat: 40.12345, lon: -99.12345, mile, ...x });
 test('breaks every 4 hours, none in the last hour', () => { assert.deepEqual(C.breaks(1000, 10, 4), [400, 800]); assert.deepEqual(C.breaks(300, 4.9, 4), []); assert.deepEqual(C.breaks(100, 2, 4), []); });
@@ -13,4 +13,10 @@ test('view-only sees a whitelist and nothing else', () => {
   assert.deepEqual(Object.keys(v.items).sort(), ['a', 'e', 'n2', 's']); assert.doesNotMatch(s, /PLAN|DEPART|night|Elm|12345|secret|a\.b|added|mile|mph/);
   items.e.arrived = '2030-01-02T00:00:00Z'; assert.ok(C.forView(rec).items.here); assert.ok(C.forView(rec).items.p1); assert.ok(!C.forView(rec).items.own);
   items.settings.albumShared = true; assert.equal(C.forView(rec).trip.album, 'https://a.b/c');
+});
+test('finder: which side, how far, and which squares', () => {
+  assert.equal(F.side(route, 50, 90), 1); assert.equal(F.side(route, 50, 270), -1); assert.equal(F.side(route, 50, 0), 0); assert.equal(F.side(route, 50, -1), 0);
+  const rows = [['r', 'Ours', 40.002, -99.3, 'Restrooms', 90], ['r', 'Too far for a rest stop', 40.05, -99.3, '', 90], ['g', 'Gas', 40.1, -99.3, ''], ['g', 'Too far', 40.2, -99.3, '']], m = F.match(route, '80_-199', rows);
+  assert.deepEqual(m.map(p => p.name), ['Ours', 'Gas']); assert.equal(m[0].side, 1); assert.ok(Math.abs(m[0].mile - 37) < .5); assert.ok(Math.abs(m[1].off - 6.9) < .1);
+  const s = F.squares(route).map(x => x.key); for (const k of ['79_-200', '80_-200', '79_-199', '80_-196']) assert.ok(s.includes(k), k); assert.ok(!s.includes('81_-199'));
 });

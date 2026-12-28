@@ -1,0 +1,36 @@
+// Gas, food and rest stops near the road. The lists are files on this site, so where you are never leaves the phone.
+import * as C from './core.js';
+export const KINDS = { r: ['Rest stops', '#ffffff', 1.5], g: ['Gas', '#e8590c', 10], f: ['Fast food', '#f2c14e', 10], s: ['Restaurants', '#c2255c', 10] };
+const CACHE = 'family-places-1', PAD = 10;
+async function file(name) {
+  const u = 'data/' + name + '.json'; let c = null; try { c = await caches.open(CACHE); const hit = await c.match(u); if (hit) return hit.json(); } catch { /* no storage: just fetch it */ }
+  const r = await fetch(u, { signal: AbortSignal.timeout(60000) }); if (!r.ok) throw Error('offline'); if (c) try { await c.put(u, r.clone()); } catch { /* phone is full */ } return r.json();
+}
+/** The half-degree squares within 10 miles of the road, in road order. */
+export function squares(route) {
+  const out = new Map();
+  for (let i = 0; i < route.length; i++) { const a = route[i], b = route[Math.min(i + 1, route.length - 1)], n = Math.ceil(C.dist(a, b) / 8) || 1;
+    for (let k = 0; k < n; k++) { const la = a[0] + (b[0] - a[0]) * k / n, lo = a[1] + (b[1] - a[1]) * k / n, p = PAD / 69, q = p / Math.cos(la * Math.PI / 180);
+      for (const y of [la - p, la, la + p]) for (const x of [lo - q, lo, lo + q]) { const key = Math.floor(y * 2) + '_' + Math.floor(x * 2); if (!out.has(key)) out.set(key, a[2]); } } }
+  return [...out].map(([key, mile]) => ({ key, mile }));
+}
+const bearing = (a, b) => (Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI + 360) % 360;
+/** Which side a rest stop is on, going out: 1 ours, -1 the other side, 0 not sure. */
+export function side(route, mile, heading) {
+  if (heading == null || heading < 0) return 0; const end = route.at(-1)[2], ours = bearing(C.at(route, Math.max(0, mile - .7)), C.at(route, Math.min(end, mile + .7))), d = Math.abs((heading - ours + 540) % 360 - 180);
+  return d < 60 ? 1 : d > 120 ? -1 : 0;
+}
+/** Turn one square's rows into places near this road. */
+export function match(route, key, rows) {
+  const [y, x] = key.split('_').map(n => n / 2), pad = .35, near = []; let run = [];
+  // only the pieces of road that pass this square, so long trips stay quick
+  route.forEach((p, i) => { const q = route[i + 1] || p, inside = Math.max(p[0], q[0]) > y - pad && Math.min(p[0], q[0]) < y + .5 + pad && Math.max(p[1], q[1]) > x - pad && Math.min(p[1], q[1]) < x + .5 + pad; if (inside) { if (!run.length) near.push(run = [p]); run.push(q); } else run = []; });
+  const out = []; for (const [k, name, lat, lon, info, heading] of rows) { let best = { off: 1e9, mile: 0 }; for (const r of near) { const a = C.along(r, lat, lon); if (a.off < best.off) best = a; } if (best.off <= KINDS[k][2]) out.push({ k, name, lat, lon, info, mile: best.mile, off: best.off, side: k === 'r' && best.off < .6 ? side(route, best.mile, heading) : 0 }); }
+  return out;
+}
+/** Load everything near the road, nearest squares ahead first. onpart(places, done, total) runs as they arrive. */
+export async function load(route, from, onpart, alive) {
+  const have = new Set(await file('index')), todo = squares(route).filter(s => have.has(s.key)).sort((a, b) => (a.mile < from - 60) - (b.mile < from - 60) || a.mile - b.mile), all = []; let n = 0, missed = 0;
+  const worker = async () => { while (todo.length && alive()) { const s = todo.shift(); try { all.push(...match(route, s.key, await file(s.key))); } catch { missed++; } n++; onpart(all, n, n + todo.length, missed); await new Promise(r => setTimeout(r)); } };
+  await Promise.all([worker(), worker(), worker()]); return { all, missed };
+}

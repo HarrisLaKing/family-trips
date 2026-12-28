@@ -21,6 +21,13 @@ Open http://127.0.0.1:8296. To try it on phones it needs an https address (any f
 Towns, a rounded route, real arrival times, notes and pictures. It never gets planned times, overnight plans, stop names, exact spots, skipped stops, or an added stop before a later stop is marked. The rules are in `forView()` (`core.js`) and `load_trip` (SQL). **Change both together.**
 What someone writes in a note, or what a picture shows, is not checked.
 
+## Gas, food and rest stops
+The lists in `data/` cover the whole U.S. and come from OpenStreetMap. The page loads only the pieces near the road, matches them to the route on the phone, and keeps them for when there is no signal. A person's location is never sent. Only the edit link has this.
+Rest stops show within 1.5 miles of the road, the rest within 10. "On your side" is worked out from which way traffic runs beside the rest stop, for the trip out. To refresh the lists, follow the note at the top of `tools/build_places.py`, then change the cache name `family-places-1` in `finder.js` so phones load the new ones.
+
+## Weather
+Forecasts and warnings come from the U.S. National Weather Service (free, U.S. only, about 6 days ahead), asked about each stop rounded to two decimals. The edit link shows weather for when they should arrive. The view-only link shows weather now, so it gives no planned times away. It covers the stops, not the road between them.
+
 ## Pictures
 **Add picture** saves a small redrawn copy, which drops hidden data such as location. Full-size photos and videos stay in the family's own album, which the page only links to.
 
@@ -39,4 +46,4 @@ PLAYWRIGHT=<path to playwright-core> CHROMIUM=<path to chromium> node tests/brow
 ```
 The browser test makes a few real requests to the map services. Its online half uses a stand-in server. `tests/real.mjs` (same settings) runs two phones and break-in checks against the real database, and leaves two made-up trips there.
 
-Leaflet 1.9.4 (BSD-2-Clause) is in `vendor/`. Map data © OpenStreetMap contributors (ODbL).
+Leaflet 1.9.4 (BSD-2-Clause) is in `vendor/`. Map data and the lists in `data/` © OpenStreetMap contributors, under the Open Database License (https://www.openstreetmap.org/copyright).

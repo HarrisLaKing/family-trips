@@ -5,6 +5,7 @@ export default {
   supabase: { url: 'https://cgjpgjubsydzqzttvkqb.supabase.co', key: 'sb_publishable_WvYoOf6gopEkLfnW5HM29g_g3BzqBfN' },         // the project address and its publishable key (never the service key)
   search: 'https://photon.komoot.io',     // place suggestions
   router: 'https://router.project-osrm.org/route/v1/driving/',
+  weather: 'https://api.weather.gov',      // forecasts, U.S. only. Free, from the National Weather Service
   tiles: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   credit: '© OpenStreetMap contributors',
   driveHours: 4                           // suggest a stop about this often

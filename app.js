@@ -2,6 +2,8 @@ import cfg from './config.js';
 import store from './store.js';
 import * as C from './core.js';
 import { suggest, townNear, drive } from './places.js';
+import * as W from './weather.js';
+import * as F from './finder.js';
 
 const $ = i => document.getElementById(i);
 const el = (t, p = {}, ...k) => { const n = document.createElement(t); for (const [a, v] of Object.entries(p)) a.includes('-') || a === 'for' ? n.setAttribute(a, v) : n[a] = v; n.append(...k.filter(x => x != null && x !== false)); return n; };
@@ -99,16 +101,65 @@ const notes = (list, own) => list.map(n => el('div', { className: 'note' }, n.te
 const byTime = (a, b) => a.at < b.at ? -1 : 1;
 /** The plan is frozen the first time something real happens, so it can be compared with later. */
 function freeze(stops, trip) { if (stops.some(s => s.planned)) return []; const p = C.plan(stops, trip.depart, trip.mph); return stops.map(s => ({ id: s.id, planned: p[s.id] })); }
+/* ---- weather: each line on the page is filled in place, so a slow forecast never redraws a half-typed note ---- */
+const SOON = 6.5 * 864e5; let wx = [];
+function weather() {
+  if (!cur) return; const near = wx.filter(w => !w.time || new Date(w.time) - Date.now() < SOON), own = cur.role === 'edit', name = s => own ? s.name : s.town;
+  for (const w of wx) { const now = !w.time || new Date(w.time) <= new Date(); w.node.textContent = (now ? 'Weather now: ' : 'Weather then: ') + (near.includes(w) ? W.line(w.stop, w.time) : 'the forecast shows up about 6 days before you get there.'); }
+  const box = $('alerts'); if (box) { const list = W.alerts(near.map(w => w.stop), name); box.hidden = !list.length; box.replaceChildren(el('b', { textContent: 'Weather warnings now' }), ...list.map(([ev, ends, at]) => el('p', { textContent: `${ev} until ${when(ends)}: ${at.join('; ')}` })), el('a', { href: 'https://www.weather.gov', target: '_blank', rel: 'noopener noreferrer', textContent: 'Read more at weather.gov' })); }
+  W.update(near.map(w => w.stop), weather);
+}
+/* ---- gas, food and rest stops: edit link only, and kept outside #below so a redraw doesn't close it ---- */
+let fnd = null; const about = n => n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString();
+function endFinder() { if (fnd?.watch != null) navigator.geolocation.clearWatch(fnd.watch); fnd?.layer?.remove(); fnd = null; $('find').hidden = true; $('find').replaceChildren(); }
+function startFinder() {
+  if (fnd) return paintFinder(); const f = fnd = { all: [], on: { r: true, g: true }, ahead: true, more: {}, here: null, watch: null, state: '', msg: el('p', { className: 'meta' }), list: el('div') };
+  const toggles = Object.entries(F.KINDS).map(([k, [name]]) => { const b = btn(name, () => { f.on[k] = !f.on[k]; b.setAttribute('aria-pressed', String(!!f.on[k])); paintFinder(); }, '', { 'aria-pressed': String(!!f.on[k]) }); return b; });
+  const where = btn('Show where we are', () => {
+    if (f.watch != null) { navigator.geolocation.clearWatch(f.watch); f.watch = f.here = null; where.textContent = 'Show where we are'; return paintFinder(); }
+    if (!navigator.geolocation) return say('This phone does not share its location.', true); where.textContent = 'Finding where you are…';
+    f.watch = navigator.geolocation.watchPosition(g => { const p = [g.coords.latitude, g.coords.longitude]; if (f !== fnd) return; where.textContent = 'Stop showing where we are'; if (f.here && C.dist(f.here, p) < .5) return; f.here = p; paintFinder(); },
+      e => { if (f !== fnd || f.here && e.code !== 1) return; navigator.geolocation.clearWatch(f.watch); f.watch = f.here = null; where.textContent = 'Show where we are'; say(e.code === 1 ? 'Location is turned off for this page. Allow it in your browser settings.' : 'Could not find where you are. Try again outside.', true); paintFinder(); }, { enableHighAccuracy: true, timeout: 30000, maximumAge: 30000 });
+  });
+  const ahead = el('input', { type: 'checkbox', checked: true, onchange: () => { f.ahead = ahead.checked; paintFinder(); } });
+  f.box = el('details', { ontoggle: () => f.box.open ? loadFinder() : paintFinder() }, el('summary', { textContent: 'Find gas, food and rest stops' }), el('div', { className: 'row' }, ...toggles), el('div', { className: 'row' }, where), el('label', { className: 'check' }, ahead, 'Only what is ahead of us'), f.msg, f.list);
+  $('find').replaceChildren(f.box); $('find').hidden = false;
+}
+const fromMile = () => { const r = cur.trip.route, last = Object.values(cur.items).filter(i => i.kind === 'stop' && i.arrived && !i.removed).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop(), base = last ? last.mile : 0; if (!fnd.here) return { mile: base, off: 0, name: last ? last.name : 'your start' };
+  const rest = r.filter(p => p[2] >= base - 5), a = rest.length > 1 ? C.along(rest, ...fnd.here) : null; return a && a.off < 10 ? a : C.along(r, ...fnd.here); };
+async function loadFinder() {
+  const f = fnd; if (f.state === 'loading' || f.state === 'done') return paintFinder(); f.state = 'loading'; f.all = []; f.part = ''; paintFinder(); let shownAt = 0;
+  try { const { missed } = await F.load(cur.trip.route, fromMile().mile, (all, n, total) => { if (f !== fnd) return; f.all = all; f.part = ` ${Math.round(n / total * 100)}%`; if (Date.now() - shownAt > 400) { shownAt = Date.now(); paintFinder(); } }, () => f === fnd); f.state = missed ? 'part' : 'done'; } catch { f.state = 'failed'; }
+  if (f === fnd) paintFinder();
+}
+function paintFinder() {
+  const f = fnd; if (!f || !cur) return; if (!f.box.open) { f.layer?.remove(); f.layer = null; return; }
+  const from = fromMile(), cost = p => Math.abs(p.mile - from.mile) + p.off, near = f.all.filter(p => f.on[p.k] && (!f.ahead || p.mile >= from.mile - .3)).sort((a, b) => cost(a) - cost(b));
+  f.msg.textContent = f.state === 'loading' ? 'Loading places near your road…' + f.part : (f.state === 'failed' ? 'The list needs signal the first time.' : f.state === 'part' ? 'Some of the list did not load.' : 'The list is saved on this phone for when there is no signal.') + (f.here ? from.off > 10 ? ` You are about ${about(from.off)} miles off the planned road, so miles count from the nearest spot on it.` : ' Miles count from where you are.' : ` Miles count from ${from.name}.`);
+  const next = near.find(p => p.k === 'r' && p.mile >= from.mile && p.side >= 0 && p.info === 'Restrooms');
+  const row = p => { const gap = p.mile - from.mile, adding = btn('Add as a stop', guard(async () => { adding.disabled = true; try { await add({ lat: p.lat, lon: p.lon, town: await townNear(p.lat, p.lon) }, p.name); } finally { adding.disabled = false; } }));
+    return el('div', { className: 'found' }, el('b', { textContent: p.name }), el('div', { textContent: `${Math.abs(gap) < .3 ? 'Right here' : `${about(Math.abs(gap))} miles ${gap < 0 ? 'back' : 'ahead'}`}${p.k === 'r' ? '' : p.off < .3 ? ', by the road' : `, about ${about(p.off)} off the road`}` }), p.k === 'r' ? el('div', { textContent: p.side > 0 ? 'On your side going out' : p.side < 0 ? 'Other side of the highway going out' : 'Check which side it is on' }) : null, p.info ? el('div', { className: 'meta', textContent: p.info }) : null,
+      el('div', { className: 'row' }, el('a', { className: 'btn', href: `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`, target: '_blank', rel: 'noopener noreferrer', textContent: 'Directions' }), adding)); };
+  f.list.replaceChildren(...(f.state === 'failed' || f.state === 'part' ? [btn('Try again', loadFinder, 'wide')] : []), ...(next ? [el('p', { id: 'nextrest' }, el('b', { textContent: 'Next with restrooms: ' }), `${next.name}, ${about(next.mile - from.mile)} miles`)] : []),
+    ...Object.entries(F.KINDS).filter(([k]) => f.on[k]).flatMap(([k, [name]]) => { const all = near.filter(p => p.k === k), n = f.more[k] || 5; return [el('h3', { textContent: name }), ...(all.length ? all.slice(0, n).map(row) : [el('p', { className: 'meta', textContent: f.state === 'loading' ? 'Looking…' : 'None found.' })]), all.length > n ? btn('Show more ' + name.toLowerCase(), () => { f.more[k] = n + 10; paintFinder(); }, 'wide') : null].filter(Boolean); }),
+    el('p', { className: 'meta', textContent: 'From OpenStreetMap, which volunteers keep up. Hours and restrooms can be wrong, and places close. Miles off the road are straight-line.' }));
+  if (!map || f.layer?.getLayers().some(l => l.isPopupOpen())) return; f.layer?.remove(); f.canvas ||= L.canvas({ padding: .3 });
+  f.layer = L.layerGroup(Object.keys(F.KINDS).flatMap(k => near.filter(p => p.k === k).slice(0, 100)).map(p => L.circleMarker([p.lat, p.lon], { renderer: f.canvas, radius: 8, color: '#1b1b1b', weight: 2, fillColor: F.KINDS[p.k][1], fillOpacity: 1 }).bindPopup(() => el('div', {}, el('b', { textContent: p.name }), el('div', { textContent: F.KINDS[p.k][0] }), p.info ? el('div', { textContent: p.info }) : null))));
+  if (f.here) f.layer.addLayer(L.circleMarker(f.here, { radius: 9, color: '#fff', weight: 3, fillColor: '#1a66d9', fillOpacity: 1 }).bindPopup('You are here')); f.layer.addTo(map);
+}
+/** Put a place on the trip, in road order. The road on the map stays as planned. */
+async function add(p, name) { const { mile, off } = C.along(cur.trip.route, p.lat, p.lon); if (off > 100) throw Error(`That is ${Math.round(off)} miles from your road, so it was not added.`); await store.put(tok, [stopFrom({ ...p, name }, { mile, added: true })]); await refresh(); say(name + ' added.' + (off > 3 ? ` It is about ${Math.round(off)} miles off your road. The line on the map stays the same.` : '')); }
 function draw() {
   const { role, trip, items } = cur, own = role === 'edit', all = Object.values(items), settings = items.settings || {}, app = $('app'), below = $('below');
   const title = own ? settings.title || trip.title : trip.title, album = C.albumLink((own ? settings.album : trip.album) || '');
   const stops = own ? C.inOrder(all.filter(i => i.kind === 'stop')) : all.filter(i => i.kind === 'stop').sort((a, b) => a.order - b.order), mark = marks(stops);
   const started = stops.some(s => s.planned), planned = own ? (started ? {} : C.plan(stops, trip.depart, trip.mph)) : {}, soon = own ? C.likely(stops, trip.mph) : {};
   const at = i => all.filter(x => !x.removed && x.kind === i).sort(byTime), allNotes = at('note'), allPics = at('photo'), last = stops.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop();
-  document.title = title;
+  document.title = title; wx = [];
   app.replaceChildren(el('h1', { textContent: title }), el('p', { textContent: !last ? 'Not started yet.' : last.end ? `Made it. Arrived ${when(last.arrived)}.` : last.start ? `On the road since ${when(last.arrived)}.` : `Last stop: ${own ? last.name : last.town}, ${when(last.arrived)}.` }),
     ...(cur.stale ? [el('p', { className: 'meta', textContent: 'No signal, so this is the last copy saved on this phone.' })] : []),
     ...(album ? [el('a', { className: 'btn wide', href: album, target: '_blank', rel: 'noopener noreferrer', textContent: own ? 'Open our album to add photos' : 'See the photo album' })] : []));
+  app.append(el('div', { className: 'box', id: 'alerts', hidden: true }));
   if (cur.refused?.length) app.append(el('div', { className: 'box', id: 'refused' }, el('b', { textContent: 'Not saved for everyone' }), ...cur.refused.map(r => el('div', {}, el('p', { textContent: `${r.picture ? 'A picture' : r.text ? 'Note: ' + r.text : 'A change'}. ${r.why}` }),
     el('div', { className: 'row' }, btn('Try again', guard(async () => { await store.retry(r.n); await refresh(); })), btn('Discard', guard(async () => { await store.discard(r.n); await refresh(); })))))));
   drawMap(own ? trip.route : trip.routePublic, stops.map(s => ({ ...s, mark: mark[s.id], title: own ? s.name : s.town, done: !!s.arrived, sub: s.arrived ? when(s.arrived) : '' })));
@@ -116,7 +167,8 @@ function draw() {
   const row = s => {
     const of = mine(s), dl = el('dl', { className: 'times' }), line = (a, b) => dl.append(el('dt', { textContent: a }), el('dd', { textContent: b }));
     if (own) { const p = s.planned || planned[s.id]; line('Plan', p ? when(p) : 'Not in the plan'); if (s.arrived) line('Real', when(s.arrived)); else if (s.skipped) line('Real', 'Skipped'); else if (soon[s.id]) line('Likely', new Date(soon[s.id]) < new Date() ? 'Any time now' : when(soon[s.id])); } else if (s.arrived) line(s.start ? 'Left' : 'Arrived', when(s.arrived));
-    const box = el('div'), body = el('div', {}, el('b', { textContent: own ? s.name : s.town }), dl, own && s.night ? el('div', { className: 'meta', textContent: 'Staying the night' }) : null);
+    const node = !s.skipped && (!s.arrived || s === last) ? el('div', { className: 'wx' }) : null; if (node) wx.push({ stop: s, node, time: own && !s.arrived ? soon[s.id] || s.planned || planned[s.id] : null });
+    const box = el('div'), body = el('div', {}, el('b', { textContent: own ? s.name : s.town }), dl, node, own && s.night ? el('div', { className: 'meta', textContent: 'Staying the night' }) : null);
     if (own) {
       const text = el('textarea', { rows: 3, maxLength: 4000, value: drafts.get(s.id) || '', oninput: () => drafts.set(s.id, text.value), 'aria-label': 'Note for ' + s.name }), file = el('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-label': 'Add picture to ' + s.name });
       file.onchange = guard(async () => { const f = file.files[0]; if (!f) return; say('Adding your picture…'); const image = await shrink(f), item = { id: C.uid(), kind: 'photo', stop: s.id, at: new Date().toISOString() }; await store.addPhoto(tok, item, image); pics.set(item.id, image); await refresh(); say('Picture added.'); });
@@ -134,11 +186,10 @@ function draw() {
   const parts = [el('h2', { textContent: own ? 'The plan and what really happened' : 'The trip so far' }), ...(own ? [el('p', { className: 'meta', textContent: 'Times are in this phone’s time zone. They count one hour at each stop and ten where you stay the night.' })] : []), ...stops.map(row)];
   const loose = [...notes(allNotes.filter(n => !n.stop), own)]; if (loose.length) parts.push(el('h2', { textContent: 'Notes' }), ...loose);
   if (own) parts.push(...tools(settings, album, stops, trip));
-  below.replaceChildren(...parts);
+  below.replaceChildren(...parts); weather(); if (own) startFinder(); else endFinder();
 }
 function tools(settings, album, stops, trip) {
   const adder = el('div'), general = el('textarea', { id: 'gnote', rows: 3, maxLength: 4000, value: drafts.get('trip') || '', oninput: () => drafts.set('trip', general.value) }), link = el('input', { id: 'album', type: 'text', inputMode: 'url', placeholder: 'https://', value: settings.album || '' }), shared = el('input', { type: 'checkbox', id: 'albumshare', checked: !!settings.albumShared });
-  const add = async (p, name) => { const { mile, off } = C.along(trip.route, p.lat, p.lon); if (off > 100) throw Error(`That is ${Math.round(off)} miles from your road, so it was not added.`); await store.put(tok, [stopFrom({ ...p, name }, { mile, added: true })]); await refresh(); say(name + ' added.' + (off > 3 ? ` It is about ${Math.round(off)} miles off your road. The line on the map stays the same.` : '')); };
   const share = (t, what) => guard(async () => { const url = location.href.split('#')[0] + '#t=' + t; if (navigator.share) { try { await navigator.share({ title: document.title, url }); } catch (e) { if (e.name !== 'AbortError') throw e; } } else { try { await navigator.clipboard.writeText(url); say(what + ' link copied.'); } catch { say('Copy this link: ' + url); } } });
   return [btn('Add a stop', () => { const nm = el('input', { type: 'text', id: 'herename', maxLength: 80 });
       adder.replaceChildren(el('div', { className: 'box' }, placeBox('Where?', guard(async p => { if (p) await add(p, p.name); }), () => { const l = stops.filter(s => s.arrived).pop() || stops[0]; return [l.lat, l.lon]; }),
@@ -158,12 +209,12 @@ async function refresh(quiet) {
   if (v.view && !viewTok) viewTok = v.view; const s = JSON.stringify(v); if (quiet && (s === sig || $('below').contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) return; sig = s; cur = v; draw();
 }
 async function route() {
-  const q = new URLSearchParams(location.hash.slice(1)); tok = q.get('t') || ''; viewTok = q.get('v') || ''; cur = null; sig = ''; shown = ''; turn++; say(''); $('below').replaceChildren(); scrollTo(0, 0);
+  const q = new URLSearchParams(location.hash.slice(1)); tok = q.get('t') || ''; viewTok = q.get('v') || ''; cur = null; wx = []; endFinder(); sig = ''; shown = ''; turn++; say(''); $('below').replaceChildren(); scrollTo(0, 0);
   try { await (tok ? refresh() : home()); } catch { $('app').replaceChildren(el('h1', { textContent: 'This browser is not letting the page save' }), el('p', { textContent: 'Private browsing can cause this. Try a regular window.' })); }
 }
 addEventListener('hashchange', route);
 addEventListener('synced', e => { const p = e.detail; if (p === 'offline') store.waiting().then(n => n && say(`${n} change${n > 1 ? 's' : ''} saved on this phone. They will send when you have signal and this page is open.`, true)); else if (p) { say('One change was not accepted: ' + p, true); if (tok) refresh().catch(() => {}); } });
 const wake = () => { store.sync(); if (tok) refresh(true).catch(() => {}); };
-addEventListener('online', wake); document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); }); if (store.shared) setInterval(() => { if (!document.hidden) wake(); }, 60000);
+addEventListener('online', wake); document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); }); setInterval(() => { if (!document.hidden) weather(); }, 6e5); if (store.shared) setInterval(() => { if (!document.hidden) wake(); }, 60000);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); navigator.storage?.persist?.().catch(() => {});
 route();
