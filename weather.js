@@ -14,8 +14,8 @@ export function update(stops, done) {
       try { const u = (await get(`${cfg.weather}/points/${p}`)).properties.forecastHourly; hrs = (await get(u)).properties.periods.map(h => [+new Date(h.endTime), h.temperature, h.probabilityOfPrecipitation?.value || 0, h.windSpeed, h.shortForecast]); } catch (e) { if (e.message !== '404') throw e; outside = true; }
       if (!outside) for (const a of (await get(`${cfg.weather}/alerts/active?point=${p}`)).features) alerts.push([a.properties.event, +new Date(a.properties.ends || a.properties.expires)]);
       box[p] = { at: Date.now(), hrs, alerts, outside };
-    } catch { failed.set(p, Date.now()); }
-    keep(); busy = null; done(); if (again) { const a = again; again = null; update(...a); } })();
+    } catch { failed.set(p, Date.now()); } finally { done(); }
+    keep(); busy = null; if (again) { const a = again; again = null; update(...a); } })();
 }
 /** One line for a stop at a time (now, if that time has passed). */
 export function line(s, time) {

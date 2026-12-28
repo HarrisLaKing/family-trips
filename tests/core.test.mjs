@@ -15,6 +15,7 @@ test('view-only sees a whitelist and nothing else', () => {
   items.e.arrived = '2030-01-02T00:00:00Z'; assert.ok(C.forView(rec).items.here); assert.ok(C.forView(rec).items.p1); assert.ok(!C.forView(rec).items.own);
   items.settings.albumShared = true; assert.equal(C.forView(rec).trip.album, 'https://a.b/c');
 });
+test('restrooms count only when the map says so', () => { assert.ok(F.restrooms('Restrooms')); assert.ok(F.restrooms('Restrooms. Open 24 hours')); for (const x of ['Restrooms not confirmed', 'No restrooms', '']) assert.ok(!F.restrooms(x), x); });
 test('finder: which side, how far, and which squares', () => {
   assert.equal(F.side(route, 50, 90), 1); assert.equal(F.side(route, 50, 270), -1); assert.equal(F.side(route, 50, 0), 0); assert.equal(F.side(route, 50, -1), 0);
   const rows = [['r', 'Ours', 40.002, -99.3, 'Restrooms', 90], ['r', 'Too far for a rest stop', 40.05, -99.3, '', 90], ['g', 'Gas', 40.1, -99.3, ''], ['g', 'Too far', 40.2, -99.3, '']], m = F.match(route, '80_-199', rows);

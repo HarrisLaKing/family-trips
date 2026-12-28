@@ -15,6 +15,8 @@ export function squares(route) {
   return [...out].map(([key, mile]) => ({ key, mile }));
 }
 const bearing = (a, b) => (Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI + 360) % 360;
+/** True only when the map says there are restrooms, with or without hours after it. */
+export const restrooms = info => /^Restrooms(\.|$)/.test(info);
 /** Which side a rest stop is on, going out: 1 ours, -1 the other side, 0 not sure. */
 export function side(route, mile, heading) {
   if (heading == null || heading < 0) return 0; const end = route.at(-1)[2], ours = bearing(C.at(route, Math.max(0, mile - .7)), C.at(route, Math.min(end, mile + .7))), d = Math.abs((heading - ours + 540) % 360 - 180);
