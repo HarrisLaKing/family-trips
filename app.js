@@ -37,11 +37,12 @@ function drawMap(line, stops) {
   map.invalidateSize(); const pts = line.map(p => [p[0], p[1]]), sig = pts.length + '' + pts[0] + pts.at(-1);
   if (sig !== shown) { shown = sig; lineLayer.clearLayers(); rainLayer.clearLayers(); L.polyline(pts, { color: '#222', weight: 5, interactive: false }).addTo(lineLayer); map.fitBounds(pts, { padding: [24, 24] }); }
   if (pins.getLayers().some(l => l.isPopupOpen())) return; pins.clearLayers();
-  for (const s of stops) L.marker([s.lat, s.lon], { title: s.title, alt: s.title, icon: L.divIcon({ className: '', html: `<div class="pin ${s.done ? 'done' : ''}">${s.mark}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) }).bindPopup(() => el('div', {}, el('b', { textContent: s.title }), s.sub ? el('div', { textContent: s.sub }) : null, s.info ? el('div', { textContent: s.info }) : null, s.go === false ? null : out(gmap(s), 'Open in Google Maps'))).addTo(pins);
+  for (const s of stops) L.marker([s.lat, s.lon], { title: s.title, alt: s.title, icon: L.divIcon({ className: '', html: `<div class="pin ${s.done ? 'done' : ''}">${s.mark}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) }).bindPopup(() => el('div', {}, el('b', { textContent: s.title }), s.sub ? el('div', { textContent: s.sub }) : null, s.info ? el('div', { textContent: s.info }) : null, cur?.role === 'edit' ? el('div', {}, out(waze(s), 'Go with Waze')) : null, out(gmap(s), 'Open in Google Maps'))).addTo(pins);
 }
 /** The next tap on the map picks a spot. The dots hide until then, so none of them catches the tap. */
 function pickSpot(f) { picking = f; if (!map) return; map.closePopup(); pins.remove(); fnd?.layer?.remove(); }
 const gmap = s => `https://www.google.com/maps/search/?api=1&query=${s.lat},${s.lon}`;
+const waze = s => `https://waze.com/ul?ll=${s.lat},${s.lon}&navigate=yes`;
 const marks = stops => { let n = 0; return Object.fromEntries(stops.map(s => [s.id, s.start ? 'A' : s.end ? 'B' : String(++n)])); };
 
 /* ---- start a trip ---- */
@@ -152,7 +153,7 @@ function paintFinder() {
   const rests = f.all.filter(p => p.k === 'r' && p.mile >= from.mile && p.side >= 0).sort((a, b) => a.mile - b.mile), first = rests[0], next = rests.find(p => F.restrooms(p.info));
   const row = p => { const gap = p.mile - from.mile, adding = btn('Add as a stop', guard(async () => { adding.disabled = true; try { await add({ lat: p.lat, lon: p.lon, town: await townNear(p.lat, p.lon), info: p.info }, p.name); } finally { adding.disabled = false; } }));
     return el('div', { className: 'found' }, el('b', { textContent: p.name }), el('div', { textContent: `${Math.abs(gap) < .3 ? 'Right here' : `${about(Math.abs(gap))} miles ${gap < 0 ? 'back' : 'ahead'}`}${p.k === 'r' ? '' : p.off < .3 ? ', by the road' : `, about ${about(p.off)} off the road`}` }), p.k === 'r' ? el('div', { textContent: p.side > 0 ? 'On your side going out' : p.side < 0 ? 'Other side of the highway going out' : 'Check which side it is on' }) : null, p.info ? el('div', { className: 'meta', textContent: p.info }) : null,
-      el('div', { className: 'row' }, el('a', { className: 'btn', href: `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`, target: '_blank', rel: 'noopener noreferrer', textContent: 'Directions' }), adding)); };
+      el('div', { className: 'row' }, out(waze(p), 'Waze', 'btn'), out(`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`, 'Google Maps', 'btn'), adding)); };
   f.list.replaceChildren(...(f.state === 'failed' || f.state === 'part' ? [btn('Try again', loadFinder, 'wide')] : []), ...(first && first !== next ? [el('p', {}, el('b', { textContent: 'Next rest stop: ' }), `${first.name}, ${about(first.mile - from.mile)} miles. ${first.info}`)] : []), ...(next ? [el('p', { id: 'nextrest' }, el('b', { textContent: 'Next with restrooms: ' }), `${next.name}, ${about(next.mile - from.mile)} miles`)] : []),
     ...f.kinds.filter(([k]) => f.on[k]).flatMap(([k, [name]]) => { const all = near.filter(p => p.k === k), n = f.more[k] || 5; return [el('h3', { textContent: name }), ...(all.length ? all.slice(0, n).map(row) : [el('p', { className: 'meta', textContent: f.state === 'loading' ? 'Looking…' : 'None found.' })]), all.length > n ? btn('Show more ' + name.toLowerCase(), () => { f.more[k] = n + 10; paintFinder(); }, 'wide') : null].filter(Boolean); }),
     el('p', { className: 'meta', textContent: 'From OpenStreetMap, which volunteers keep up. Hours and restrooms can be wrong, and places close. Miles off the road are straight-line.' }));
@@ -162,7 +163,7 @@ function paintFinder() {
 }
 /** Put a place on the trip, in road order. The road on the map stays as planned. */
 const lastMark = () => Object.values(cur.items).filter(i => i.kind === 'note' && !i.removed && i.mile != null).sort(byTime).pop();
-async function add(p, name, more = {}) { const { mile, off } = C.along(cur.trip.route, p.lat, p.lon); if (off > 100) throw Error(`That is ${Math.round(off)} miles from your road, so it was not added.`); await store.put(tok, [stopFrom({ ...p, name }, { mile, added: true, ...(p.info && { info: p.info }), ...more })]); await refresh(); say(name + ' added.' + (off > 3 ? ` It is about ${Math.round(off)} miles off your road. The line on the map stays the same.` : '')); }
+async function add(p, name, more = {}, also = []) { const { mile, off } = C.along(cur.trip.route, p.lat, p.lon); if (off > 100) throw Error(`That is ${Math.round(off)} miles from your road, so it was not added.`); await store.put(tok, [...also, stopFrom({ ...p, name }, { mile, added: true, ...(p.info && { info: p.info }), ...more })]); await refresh(); say(name + ' added.' + (off > 3 ? ` It is about ${Math.round(off)} miles off your road. The line on the map stays the same.` : '')); }
 function draw() {
   const { role, trip, items } = cur, own = role === 'edit', all = Object.values(items), settings = items.settings || {}, app = $('app'), below = $('below');
   const title = own ? settings.title || trip.title : trip.title, album = C.albumLink((own ? settings.album : trip.album) || '');
@@ -183,7 +184,7 @@ function draw() {
     const of = mine(s), dl = el('dl', { className: 'times' }), line = (a, b, extra) => { const node = el('dd', b instanceof Date ? {} : { textContent: b }); if (b instanceof Date) times.push({ node, t: b, stop: s, extra }); dl.append(el('dt', { textContent: a }), node); };
     if (own) { const p = s.planned || planned[s.id]; line('Plan', p ? new Date(p) : 'Not in the plan'); if (s.arrived) line('Real', new Date(s.arrived), gap(s.arrived, p)); else if (s.skipped) line('Real', 'Skipped'); else if (soon[s.id]) line('Likely', new Date(soon[s.id]) < new Date() ? 'Any time now' : new Date(soon[s.id])); } else if (s.arrived) line(s.start ? 'Left' : 'Arrived', new Date(s.arrived));
     const node = !s.skipped && (!s.arrived || s === last) ? el('div', { className: 'wx' }) : null; if (node) wx.push({ stop: s, node, time: own && !s.arrived ? soon[s.id] || s.planned || planned[s.id] : null });
-    const box = el('div'), body = el('div', {}, el('b', { textContent: own ? s.name : s.town }), dl, node, own && s.night ? el('div', { className: 'meta', textContent: 'Staying the night' }) : null, own && s.info ? el('div', { textContent: s.info }) : null, el('div', { className: 'links' }, out(gmap(s), 'Open in Google Maps'), own && s.tel ? el('a', { href: 'tel:' + s.tel, textContent: 'Call ' + s.tel }) : null));
+    const swap = el('div'), box = el('div'), body = el('div', {}, el('b', { textContent: own ? s.name : s.town }), dl, node, own && s.night ? el('div', { className: 'meta', textContent: 'Staying the night' }) : null, own && s.info ? el('div', { textContent: s.info }) : null, el('div', { className: 'links' }, own ? out(waze(s), 'Go with Waze') : null, out(gmap(s), 'Open in Google Maps'), own && s.tel ? el('a', { href: 'tel:' + s.tel, textContent: 'Call ' + s.tel }) : null));
     if (own) {
       const text = el('textarea', { rows: 3, maxLength: 4000, value: drafts.get(s.id) || '', oninput: () => drafts.set(s.id, text.value), 'aria-label': 'Note for ' + s.name }), file = el('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-label': 'Add picture to ' + s.name });
       file.onchange = guard(async () => { const f = file.files[0]; if (!f) return; say('Adding your picture…'); const image = await shrink(f), item = { id: C.uid(), kind: 'photo', stop: s.id, at: new Date().toISOString() }; await store.addPhoto(tok, item, image); pics.set(item.id, image); await refresh(); say('Picture added.'); });
@@ -191,7 +192,7 @@ function draw() {
       body.append(el('div', { className: 'row' }, s.arrived ? btn('Undo time', () => save([{ id: s.id, arrived: null }])) : s.skipped ? btn('Not skipped', () => save([{ id: s.id, skipped: false }])) : btn(s.start ? 'We left' : 'We’re here', stamp, 'main'),
         btn('Add picture', () => file.click()), own && driveLink(s.folder) ? out(driveLink(s.folder), 'Drive folder', 'btn') : '', btn('Add note', () => { openNote.add(s.id); showNote(); text.focus(); }),
         ...(s.start || s.end || s.arrived || s.skipped ? [] : [btn(s.night ? 'Staying the night ✓' : 'Stay the night', () => save([{ id: s.id, night: !s.night }]), '', { ariaPressed: String(!!s.night) }),
-          s.planned ? btn('Skip', () => save([{ id: s.id, skipped: true }], 'Skipped. It stays in the plan.')) : btn('Remove', () => save([{ id: s.id, removed: true }], 'Stop removed.'))])), file, box);
+          s.planned ? btn('Skip', () => save([{ id: s.id, skipped: true }], 'Skipped. It stays in the plan.')) : btn('Remove', () => save([{ id: s.id, removed: true }], 'Stop removed.')), btn('Change spot', () => change(s, swap, stops, trip))])), swap, file, box);
       const showNote = () => { if (openNote.has(s.id) && !box.childElementCount) box.replaceChildren(text, btn('Save note', () => { const v = text.value.trim(); if (!v) return text.focus(); openNote.delete(s.id); drafts.delete(s.id); save([{ id: C.uid(), kind: 'note', stop: s.id, text: v, at: new Date().toISOString() }], 'Note saved.'); })); };
       showNote();
     }
@@ -203,6 +204,12 @@ function draw() {
   const gone = own ? all.filter(i => i.removed && (i.kind === 'stop' || i.kind === 'note' || i.kind === 'photo')) : []; if (gone.length) parts.push(el('details', { id: 'gone' }, el('summary', { textContent: `Removed (${gone.length})` }), ...gone.map(i => el('div', { className: 'found' }, el('b', { textContent: i.name || i.text?.slice(0, 80) || 'Picture, ' + when(i.at) }), el('div', { className: 'row' }, btn('Put back', () => save([{ id: i.id, removed: false }], 'It is back.')))))));
   if (own) parts.push(...tools(settings, album, stops, trip));
   below.replaceChildren(...parts); weather(); if (own) startFinder(); else endFinder();
+}
+/** Swap a stop for another place. The old one stays in the plan as skipped, so the plan and the real trip can be compared. */
+function change(s, spot, stops, trip) {
+  if (spot.childElementCount) return spot.replaceChildren(); const nm = el('input', { type: 'text', id: 'swapname', maxLength: 80 }), old = () => [...freeze(stops, trip), { id: s.id, skipped: true }], more = s.night ? { night: true, ...(W.zone(s) && { tz: W.zone(s) }) } : {};
+  spot.replaceChildren(el('div', { className: 'box' }, placeBox('Where are we stopping instead?', guard(async p => { if (p) await add(p, p.name, more, old()); }), () => [s.lat, s.lon]), el('label', { for: 'swapname', textContent: 'Or, if you are already there, name it' }), nm,
+    btn('We’re here instead', guard(async () => { const name = nm.value.trim(); if (!name) { nm.focus(); throw Error('Give the stop a name first.'); } say('Finding where you are…'); const p = await here(); await add({ ...p, town: await townNear(p.lat, p.lon) }, name, { ...more, arrived: new Date().toISOString() }, old()); }), 'wide'), btn('Cancel', () => spot.replaceChildren(), 'wide'))); spot.querySelector('input').focus();
 }
 /** Only a Google Drive folder address, so a trip can't carry any other kind of link here. */
 const driveLink = id => /^[\w-]{20,60}$/.test(id || '') ? 'https://drive.google.com/drive/folders/' + id : '';
