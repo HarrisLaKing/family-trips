@@ -183,7 +183,7 @@ function draw() {
     body.append(...notes(of('note'), own)); const pp = pictures(of('photo'), own); if (pp) body.append(pp);
     return el('div', { className: `stop ${s.arrived ? 'done' : ''} ${s.skipped ? 'skipped' : ''}` }, el('div', { className: 'dot', textContent: mark[s.id] }), body);
   };
-  const parts = [el('h2', { textContent: own ? 'The plan and what really happened' : 'The trip so far' }), ...(own ? [el('p', { className: 'meta', textContent: 'Times are in this phone’s time zone. They count one hour at each stop and ten where you stay the night.' })] : []), ...stops.map(row)];
+  const parts = [el('h2', { textContent: own ? 'The plan and what really happened' : 'The trip so far' }), ...(own ? [el('p', { className: 'meta', textContent: 'Times are in this phone’s time zone. They count one hour at each stop and ten where you stay the night, unless a stop was set up with its own.' })] : []), ...stops.map(row)];
   const loose = [...notes(allNotes.filter(n => !n.stop), own)]; if (loose.length) parts.push(el('h2', { textContent: 'Notes' }), ...loose);
   if (own) parts.push(...tools(settings, album, stops, trip));
   below.replaceChildren(...parts); weather(); if (own) startFinder(); else endFinder();

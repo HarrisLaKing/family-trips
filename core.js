@@ -33,7 +33,8 @@ export function breaks(miles, hours, every) {
   const out = []; for (let h = every; hours - h > 1; h += every) out.push(miles * h / hours); return out;
 }
 export const inOrder = stops => stops.filter(s => !s.removed).sort((a, b) => (a.end - 0 || 0) - (b.end - 0 || 0) || (b.start - 0 || 0) - (a.start - 0 || 0) || a.mile - b.mile);
-const stay = s => s.start || s.end ? 0 : s.night ? 10 * HOUR : HOUR;
+/** Hours at a stop. A stop can carry its own: hours (0 = just driving through) and nightHours. */
+const stay = s => s.start || s.end ? 0 : (s.night ? s.nightHours ?? 10 : s.hours ?? 1) * HOUR;
 export const plan = (stops, depart, mph) => walk(inOrder(stops), +new Date(depart), 0, mph);
 function walk(list, t, mile, mph) {
   const out = {}; for (const s of list) { t += Math.max(0, s.mile - mile) / mph * HOUR; mile = Math.max(mile, s.mile); out[s.id] = new Date(t).toISOString(); t += stay(s); } return out;
