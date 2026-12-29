@@ -12,13 +12,13 @@ Open http://127.0.0.1:8296. To try it on phones it needs an https address (any f
 - **`phone`**: the trip is saved in that one browser. Its links don't open on other phones, and clearing the browser's data erases it.
 - **`online`** (now): a trip opens on any phone with its edit link or view-only link. The free plan pauses after a week without use; open the project in Supabase to wake it. To set up your own copy:
   1. Make a new project just for this. Never reuse one that holds other data.
-  2. Run the three files in `supabase/migrations` in order.
+  2. Run the files in `supabase/migrations` in order.
   3. Run Supabase's Security Advisor. It will flag the five public functions as callable by anyone. That is the design: each needs a link token. Anything else it flags needs fixing.
   4. Put the project address and **publishable** key in `config.js` and set `storage: 'online'`. Never the service key.
   5. Try two trips on two phones before anyone else uses it.
 
 ## What the view-only link shows
-Towns, a rounded route, real arrival times, notes and pictures. It never gets planned times, overnight plans, stop names, exact spots, skipped stops, or an added stop before a later stop is marked. The rules are in `forView()` (`core.js`) and `load_trip` (SQL). **Change both together.**
+Towns, a rounded route, real arrival times, notes and pictures. It never gets planned times, overnight plans, stop names, exact spots, skipped stops, or an added stop before it is marked as reached. The rules are in `forView()` (`core.js`) and `load_trip` (SQL). **Change both together.**
 What someone writes in a note, or what a picture shows, is not checked.
 
 ## Gas, food and rest stops

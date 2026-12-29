@@ -13,8 +13,8 @@ test('view-only sees a whitelist and nothing else', () => {
   const items = Object.fromEntries([stop('s', 0, { start: true, planned: 'PLAN', arrived: '2030-01-01T00:00:00Z' }), stop('a', 10, { planned: 'PLAN', night: true, info: 'PRIVATE', tel: 'PRIVATE', folder: 'PRIVATE', hours: 0 }), stop('sk', 20, { skipped: true, planned: 'PLAN' }), stop('rm', 25, { removed: true }), stop('own', 30, { added: true }), stop('here', 40, { added: true, arrived: '2030-01-01T05:00:00Z' }), stop('e', 99, { end: true }),
     { id: 'n1', kind: 'note', stop: 'own', text: 'secret motel', at: 'x' }, { id: 'n2', kind: 'note', text: 'hello', at: 'x', lat: 40.12345, lon: -99.12345, mile: 7 }, { id: 'sights1', kind: 'settings', sights: [['PRIVATE', 1, 1, '']] }, { id: 'answers', kind: 'settings', gas: 'PRIVATE' }, { id: 'p1', kind: 'photo', stop: 'here', at: 'x' }, { id: 'settings', kind: 'settings', title: 'T', album: 'https://a.b/c' }].map(i => [i.id, i]));
   const rec = { trip: { title: 'T', depart: 'DEPART', route, routePublic: [[40, -100]], mph: 60 }, items }, v = C.forView(rec), s = JSON.stringify(v);
-  assert.deepEqual(Object.keys(v.items).sort(), ['a', 'e', 'n2', 's']); assert.doesNotMatch(s, /PRIVATE|PLAN|DEPART|night|Elm|12345|secret|a\.b|added|mile|mph/);
-  items.e.arrived = '2030-01-02T00:00:00Z'; assert.ok(C.forView(rec).items.here); assert.ok(C.forView(rec).items.p1); assert.ok(!C.forView(rec).items.own);
+  assert.deepEqual(Object.keys(v.items).sort(), ['a', 'e', 'here', 'n2', 'p1', 's']); assert.doesNotMatch(s, /PRIVATE|PLAN|DEPART|night|Elm|12345|secret|a\.b|added|mile|mph/);
+  assert.ok(!v.items.own); assert.ok(!v.items.n1);
   items.settings.albumShared = true; assert.equal(C.forView(rec).trip.album, 'https://a.b/c');
 });
 test('restrooms count only when the map says so', () => { assert.ok(F.restrooms('Restrooms')); assert.ok(F.restrooms('Restrooms. Open 24 hours')); for (const x of ['Restrooms not confirmed', 'No restrooms', '']) assert.ok(!F.restrooms(x), x); });

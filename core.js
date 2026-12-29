@@ -62,7 +62,7 @@ export function albumLink(text) {
 export function forView(rec) {
   const items = Object.values(rec.items), settings = rec.items.settings || {}, two = n => Math.round(n * 100) / 100;
   const stops = inOrder(items.filter(i => i.kind === 'stop')).filter(s => !s.skipped &&
-    (!s.added || (s.arrived && items.some(o => o.kind === 'stop' && !o.removed && o.arrived > s.arrived))));
+    (!s.added || s.arrived));
   const seen = new Set(stops.map(s => s.id)), out = {};
   stops.forEach((s, n) => out[s.id] = { id: s.id, kind: 'stop', order: n, town: s.town || 'A stop', lat: two(s.lat), lon: two(s.lon), ...(s.start && { start: true }), ...(s.end && { end: true }), ...(s.arrived && { arrived: s.arrived }) });
   for (const i of items) if ((i.kind === 'note' || i.kind === 'photo') && !i.removed && (!i.stop || seen.has(i.stop)))
