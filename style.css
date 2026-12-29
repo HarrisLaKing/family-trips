@@ -9,3 +9,4 @@ button,.btn{font:700 17px/1.2 system-ui,Arial,sans-serif;min-height:52px;border-
 .wx{margin:2px 0}h3{font-size:18px;margin:18px 0 4px}.found{padding:10px 0;border-bottom:1px solid #bbb}#alerts{border-left:6px solid #a32020}#alerts p{margin:4px 0}#find summary{font-size:19px}
 .swatch{width:16px;height:16px;border-radius:50%;border:2px solid #1b1b1b;flex:none;margin-right:8px}.links{display:flex;flex-wrap:wrap;gap:4px 18px;margin:4px 0}.links a{padding:6px 0}
 .between{width:100%;min-height:46px;margin:6px 0 0;border-style:dashed;font-size:16px}
+.sharing{margin:10px 0}.sharing .row{margin:4px 0;gap:6px}

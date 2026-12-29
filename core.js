@@ -58,14 +58,16 @@ export function albumLink(text) {
   let u; try { u = new URL(text.trim()); } catch { return null; }
   return u.protocol === 'https:' && !u.username && !u.password && u.hostname.includes('.') ? u.href : null;
 }
+/** What family gets for a stop: 'hide', 'town' or 'exact'. With no choice made, the town, and an added stop only once it is reached. */
+export const shares = s => s.share || (s.added && !s.arrived ? 'hide' : 'town');
 /** What the view-only link may see. A whitelist: anything not named here stays private. */
 export function forView(rec) {
-  const items = Object.values(rec.items), settings = rec.items.settings || {}, two = n => Math.round(n * 100) / 100;
+  const items = Object.values(rec.items), settings = rec.items.settings || {}, round = (n, exact) => +n.toFixed(exact ? 5 : 2);
   const stops = inOrder(items.filter(i => i.kind === 'stop')).filter(s => !s.skipped &&
-    (!s.added || s.arrived));
+    s.share !== 'hide' && (!s.added || s.arrived || s.share === 'town' || s.share === 'exact'));
   const seen = new Set(stops.map(s => s.id)), out = {};
-  stops.forEach((s, n) => out[s.id] = { id: s.id, kind: 'stop', order: n, town: s.town || 'A stop', lat: two(s.lat), lon: two(s.lon), ...(s.start && { start: true }), ...(s.end && { end: true }), ...(s.arrived && { arrived: s.arrived }) });
-  for (const i of items) if ((i.kind === 'note' || i.kind === 'photo') && !i.removed && (!i.stop || seen.has(i.stop)))
+  stops.forEach((s, n) => out[s.id] = { id: s.id, kind: 'stop', order: n, town: s.town || 'A stop', ...(s.share === 'exact' && { name: s.name }), lat: round(s.lat, s.share === 'exact'), lon: round(s.lon, s.share === 'exact'), ...(s.start && { start: true }), ...(s.end && { end: true }), ...(s.arrived && { arrived: s.arrived }) });
+  for (const i of items) if ((i.kind === 'note' || i.kind === 'photo') && !i.removed && !i.hide && (!i.stop || seen.has(i.stop)))
     out[i.id] = { id: i.id, kind: i.kind, at: i.at, ...(i.stop && { stop: i.stop }), ...(i.text && { text: i.text }) };
   return { role: 'view', trip: { title: settings.title || rec.trip.title, routePublic: rec.trip.routePublic, album: settings.albumShared ? settings.album || '' : '' }, items: out };
 }

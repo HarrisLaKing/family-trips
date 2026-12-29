@@ -18,7 +18,7 @@ Open http://127.0.0.1:8296. To try it on phones it needs an https address (any f
   5. Try two trips on two phones before anyone else uses it.
 
 ## What the view-only link shows
-Towns, a rounded route, real arrival times, notes and pictures. It never gets planned times, overnight plans, stop names, exact spots, skipped stops, or an added stop before it is marked as reached. The rules are in `forView()` (`core.js`) and `load_trip` (SQL). **Change both together.**
+Towns, a rounded route, real arrival times, notes and pictures. It never gets planned times, overnight plans, stop details or skipped stops. For each stop, the people on the trip can switch between nothing, the town (the default) and the exact spot with its name. An added stop stays hidden until it is reached, unless they choose otherwise. Any note or picture can be hidden too. The rules are in `forView()` (`core.js`) and `load_trip` (SQL). **Change both together.**
 What someone writes in a note, or what a picture shows, is not checked.
 
 ## Gas, food and rest stops
