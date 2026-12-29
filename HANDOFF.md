@@ -12,7 +12,7 @@ The first couple sets up a trip on their own phones without help. Write down eve
 - Trips outside the United States, routes over about 900 miles, trips crossing the date line.
 
 ## Known limits
-- The national sights list (`sights/`, made by `tools/build_sights.py` from OpenStreetMap) is a list of names and places, not reviews. Until that folder is published the chat says the list did not load and goes on without it. Phones keep the list once loaded, so a new version needs a new cache name in `finder.js`.
+- The national sights list (`sights/`, made by `tools/build_sights.py` from OpenStreetMap) is a list of names and places, not reviews. Phones keep the list once loaded, so a new version needs a new cache name in `finder.js`.
 - A round trip is two trips that point at each other (`settings.other`). Family gets only the other view-only link.
 - The chat (`interview.js`) has set questions and no AI. Dates typed in the chat are in the phone's time zone; on the trip page they are local to the stop once its forecast has loaded.
 - Pictures put in a linked Drive folder don't show on the page.
