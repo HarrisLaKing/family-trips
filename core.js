@@ -99,3 +99,5 @@ export function nightsFor(stops, miles, hours, perDay) {
 export const past = t => +new Date(t) < Date.now() - 12 * HOUR;
 /** The town in a "We are near" note, or '' for any other note. */
 export const nearNote = text => (/^(?:[^:]{1,40}: )?We are near (.+)\.$/.exec(text || '') || [])[1] || '';
+/** Could they really be at this mile now? 'behind' when a later place is already marked, 'far' when it would take over 90 mph from the last one, '' when it fits. */
+export function unlikely(from, mile, now = Date.now()) { if (!from) return ''; const gap = mile - from.mile; return gap < -10 ? 'behind' : gap > 10 && gap / Math.max(1 / 60, (now - new Date(from.at)) / HOUR) > 90 ? 'far' : ''; }
