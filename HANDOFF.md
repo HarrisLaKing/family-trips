@@ -1,6 +1,6 @@
 # HANDOFF: Family Trips
 
-**State, 2026-12-28:** online sharing is on. Saved in its own Supabase project (`family-trips`), hosted on GitHub Pages. Tested with two phone-size browsers on the real database.
+**State, 2026-12-29:** online sharing is on. Saved in its own Supabase project (`family-trips`), hosted on GitHub Pages. Tested with two phone-size browsers on the real database.
 
 **The test that matters:** can a family member set up their own trip without help?
 
@@ -18,7 +18,11 @@ The first couple sets up a trip on their own phones without help. Write down eve
 - Pictures put in a linked Drive folder don't show on the page.
 - Gas, food and rest stops are as good as OpenStreetMap: hours and restrooms can be wrong. The side of the road is for the trip out only.
 - Weather covers the stops, not the road between them, and only the U.S.
-- A stop added during the trip doesn't redraw the road.
+- A stop added during the trip doesn't redraw the road. **Try a different route** does (`tryout.js` for the page, `reroute.js` for the logic, `save_route` in the database). The trial stays on one phone until Use this route. Going back to the old road works on that phone only, and only until the next place is marked.
+- The route service doesn't know about closed roads or snow. The page says so.
+- The "other ways" come from `cities.js` (185 U.S. cities, made by `tools/build_cities.py`), so outside the U.S. only the quickest way shows.
+- **Mark where we are** adds a stop with `pass: true` and `hours: 0`, so it takes pictures and notes. Older marks are notes ("We are near ...") and still count.
+- Marking a stop asks first when the phone is more than 15 miles away, or when nobody could have driven there yet.
 - Suggested stops are the best gas and food exit within 18 miles of the mark, from OpenStreetMap. Where none is close, it is a spot on the road.
 - A trip can't be deleted yet.
 - The leaving day can be changed until the trip starts (`settings.depart` wins over the trip's own). Changing it clears the frozen plan.

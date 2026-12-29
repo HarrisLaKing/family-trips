@@ -5,6 +5,7 @@ import { suggest, townNear, drive } from './places.js';
 import * as W from './weather.js';
 import * as F from './finder.js';
 import { interview, speed, hushed, draft as talked, stopAt } from './interview.js';
+import { tryout } from './tryout.js';
 
 const $ = i => document.getElementById(i);
 const el = (t, p = {}, ...k) => { const n = document.createElement(t); for (const [a, v] of Object.entries(p)) a.includes('-') || a === 'for' ? n.setAttribute(a, v) : n[a] = v; n.append(...k.filter(x => x != null && x !== false)); return n; };
@@ -36,7 +37,7 @@ let map, lineLayer, rainLayer, pins, shown = '', picking = null;
 function drawMap(line, stops) {
   $('mapbox').hidden = false; if (!window.L) return;
   if (!map) { map = L.map('map'); L.tileLayer(cfg.tiles, { maxZoom: 18, attribution: cfg.credit }).addTo(map); lineLayer = L.layerGroup().addTo(map); rainLayer = L.layerGroup().addTo(map); map.on('click', e => { const f = picking; if (!f) return; picking = null; pins.addTo(map); fnd?.layer?.addTo(map); f({ lat: e.latlng.lat, lon: e.latlng.lng }); }); pins = L.layerGroup().addTo(map); }
-  map.invalidateSize(); const pts = line.map(p => [p[0], p[1]]), sig = pts.length + '' + pts[0] + pts.at(-1);
+  map.invalidateSize(); const pts = line.map(p => [p[0], p[1]]), sig = [pts.length, pts[0], pts[pts.length >> 1], pts.at(-1)] + '';
   if (sig !== shown) { shown = sig; lineLayer.clearLayers(); rainLayer.clearLayers(); L.polyline(pts, { color: '#222', weight: 5, interactive: false }).addTo(lineLayer); map.fitBounds(pts, { padding: [24, 24] }); }
   if (pins.getLayers().some(l => l.isPopupOpen())) return; pins.clearLayers();
   for (const s of stops) L.marker([s.lat, s.lon], { title: s.title, alt: s.title, icon: L.divIcon({ className: '', html: `<div class="pin ${s.done ? 'done' : ''}">${s.mark}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) }).bindPopup(() => el('div', {}, el('b', { textContent: s.title }), s.sub ? el('div', { textContent: s.sub }) : null, s.info ? el('div', { textContent: s.info }) : null, ...(cur?.role === 'edit' ? navLinks(s) : [out(gmap(s), 'Open in Google Maps')]).map(a => el('div', {}, a)))).addTo(pins);
@@ -56,7 +57,7 @@ function navLinks(s, className = '') {
 }
 /** One button that opens the map app they used last. Google Maps until they pick another. */
 function directions(s) { const like = localStorage['family-trips-nav'], [app, href] = like === 'waze' ? ['Waze', waze(s)] : like === 'apple' ? ['Apple Maps', apple(s)] : ['Google Maps', gdir(s)]; return el('a', { className: 'btn', href, target: '_blank', rel: 'noopener noreferrer', textContent: 'Directions', title: 'Opens ' + app, 'aria-label': `Directions to ${s.name}, opens ${app}` }); }
-const marks = stops => { let n = 0; return Object.fromEntries(stops.map(s => [s.id, s.start ? 'A' : s.end ? 'B' : String(++n)])); };
+const marks = stops => { let n = 0; return Object.fromEntries(stops.map(s => [s.id, s.start ? 'A' : s.end ? 'B' : s.pass ? '•' : String(++n)])); };
 
 /* ---- start a trip ---- */
 async function road(points) { let d; try { d = await drive(points); } catch (e) { throw Error(e.message === 'no road' || /400/.test(e.message) ? 'There is no road between those places.' : 'The route service did not answer. Check your signal and try again.'); } return { route: C.thin(d.line, d.miles), miles: d.miles, hours: d.hours }; }
@@ -169,7 +170,7 @@ function drawRain() {
 let fnd = null; const about = n => n < 10 ? n.toFixed(1) : Math.round(n).toLocaleString();
 function endFinder() { if (fnd?.watch != null) navigator.geolocation.clearWatch(fnd.watch); fnd?.layer?.remove(); fnd?.dot?.remove(); fnd = null; if (picking) { picking = null; pins?.addTo(map); } $('find').hidden = true; $('find').replaceChildren(); }
 function startFinder() {
-  if (fnd) return paintFinder(); const f = fnd = { all: [], on: Object.fromEntries([...(localStorage['family-trips-kinds'] ?? 'rg')].map(k => [k, true])), ahead: true, more: {}, here: null, watch: null, state: '', msg: el('p', { className: 'meta' }), list: el('div') };
+  if (fnd) return paintFinder(); const f = fnd = { miles: cur.trip.miles, all: [], on: Object.fromEntries([...(localStorage['family-trips-kinds'] ?? 'rg')].map(k => [k, true])), ahead: true, more: {}, here: null, watch: null, state: '', msg: el('p', { className: 'meta' }), list: el('div') };
   f.sights = F.sights(cur.trip.route, cur.items); f.kinds = Object.entries(F.KINDS);
   const toggles = f.kinds.map(([k, [name, color]]) => { const b = btn(name, () => { f.on[k] = !f.on[k]; if (f.failed) f.asked = f.failed = false; localStorage['family-trips-kinds'] = Object.keys(f.on).filter(x => f.on[x]).join(''); b.setAttribute('aria-pressed', String(!!f.on[k])); paintFinder(); }, '', { 'aria-pressed': String(!!f.on[k]) }); const i = el('i', { className: 'swatch' }); i.style.background = color; b.prepend(i); return b; });
   const where = btn('Show where we are', () => {
@@ -218,7 +219,7 @@ function paintFinder() {
   f.list.replaceChildren(...(f.state === 'failed' || f.state === 'part' ? [btn('Try again', loadFinder, 'wide')] : []), ...(first && first !== next ? [el('p', {}, el('b', { textContent: 'Next rest stop: ' }), `${first.name}, ${about(first.mile - from.mile)} miles. ${first.info}`)] : []), ...(next ? [el('p', { id: 'nextrest' }, el('b', { textContent: 'Next with restrooms: ' }), `${next.name}, ${about(next.mile - from.mile)} miles`)] : []),
     ...f.kinds.filter(([k]) => f.on[k]).flatMap(([k, [name]]) => { const all = near.filter(p => p.k === k), n = f.more[k] || 5; return [el('h3', { textContent: name }), ...(all.length ? all.slice(0, n).map(row) : [el('p', { className: 'meta', textContent: k === 'm' && f.seek ? f.seek : f.state === 'loading' ? 'Looking…' : 'None found.' })]), all.length > n ? btn('Show more ' + name.toLowerCase(), () => { f.more[k] = n + 10; paintFinder(); }, 'wide') : null].filter(Boolean); }),
     el('p', { className: 'meta', textContent: 'From OpenStreetMap, which volunteers keep up. Hours and restrooms can be wrong, and places close. Miles off the road are straight-line.' }));
-  if (!map || picking || f.layer?.getLayers().some(l => l.isPopupOpen())) return; f.layer?.remove(); f.canvas ||= L.canvas({ padding: .3 });
+  if (!map || picking || trial || f.layer?.getLayers().some(l => l.isPopupOpen())) return; f.layer?.remove(); f.canvas ||= L.canvas({ padding: .3 });
   f.layer = L.layerGroup(Object.keys(F.KINDS).flatMap(k => near.filter(p => p.k === k).slice(0, 100)).map(p => L.circleMarker([p.lat, p.lon], { renderer: f.canvas, radius: 8, color: '#1b1b1b', weight: 2, fillColor: F.KINDS[p.k][1], fillOpacity: 1 }).bindPopup(() => el('div', {}, el('b', { textContent: p.name }), el('div', { textContent: F.KINDS[p.k][0] }), p.info ? el('div', { textContent: p.info }) : null))));
   f.layer.addTo(map);
 }
@@ -231,10 +232,10 @@ function draw() {
   const stops = own ? C.inOrder(all.filter(i => i.kind === 'stop')) : all.filter(i => i.kind === 'stop').sort((a, b) => a.order - b.order), mark = marks(stops);
   const started = stops.some(s => s.planned), planned = own ? (started ? {} : C.plan(stops, trip.depart, trip.mph)) : {}, mk = own ? lastMark() : null, soon = own ? C.likely(stops, trip.mph, mk) : {};
   const at = i => all.filter(x => !x.removed && x.kind === i).sort(byTime), allNotes = at('note'), allPics = at('photo'), last = stops.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop();
-  document.title = title; wx = []; times = [];
+  document.title = title; wx = []; times = []; if (fnd && fnd.miles !== trip.miles) endFinder();   // the lists belong to the old road
   const ways = other?.view ? el('nav', { className: 'row ways', 'aria-label': 'Both ways' }, ...[['there', 'Going there'], ['back', 'Coming back']].map(([d, text]) => d === other.dir ? el('a', { className: 'btn', href: '#t=' + (own && other.edit ? `${other.edit}&v=${other.view}` : other.view), textContent: text }) : el('span', { className: 'btn main', textContent: text, 'aria-current': 'page' }))) : '';
-  const seenAt = el('span'); if (last) times.push({ node: seenAt, t: last.arrived, stop: last, extra: '.' }); const near = own ? null : allNotes.filter(n => C.nearNote(n.text) && (!last || n.at > last.arrived)).pop(), nearAt = el('span'); if (near) times.push({ node: nearAt, t: near.at });
-  app.replaceChildren(el('h1', { textContent: title }), ways, near ? el('div', { className: 'box', id: 'latest' }, el('b', { textContent: `Near ${C.nearNote(near.text)}` }), el('div', {}, nearAt)) : '', el('p', {}, ...(!last ? ['Not started yet.'] : [last.end ? 'Made it. Arrived ' : last.start ? 'On the road since ' : `Last stop: ${own ? last.name : last.name || last.town}, `, seenAt])),
+  const seenAt = el('span'); if (last) times.push({ node: seenAt, t: last.arrived, stop: last, extra: '.' }); const nearBy = own ? null : allNotes.filter(n => C.nearNote(n.text) && (!last || n.at > last.arrived)).pop(), near = nearBy ? { town: C.nearNote(nearBy.text), at: nearBy.at } : !own && last && !last.start && !last.end && last.town ? { town: last.town, at: last.arrived } : null, nearAt = el('span'); if (near) times.push({ node: nearAt, t: near.at });
+  app.replaceChildren(el('h1', { textContent: title }), ways, near ? el('div', { className: 'box', id: 'latest' }, el('b', { textContent: `Near ${near.town}` }), el('div', {}, nearAt)) : '', near && !nearBy ? '' : el('p', {}, ...(!last ? ['Not started yet.'] : [last.end ? 'Made it. Arrived ' : last.start ? 'On the road since ' : `Last stop: ${own ? last.name : last.name || last.town}, `, seenAt])),
     ...(own ? [progress(stops, last, mk, trip), spare(settings, stops, soon, planned)] : []), ...(cur.stale ? [el('p', { className: 'meta', textContent: 'No signal, so this is the last copy saved on this phone.' })] : []),
     ...(album ? [el('a', { className: 'btn wide', href: album, target: '_blank', rel: 'noopener noreferrer', textContent: own ? 'Open our album to add photos' : 'See the photo album' })] : []));
   if (own && !last?.end) app.append(nextCard(stops, trip, settings, last, mk, soon, planned)); if (own) app.append(el('div', { id: 'dates' }));
@@ -289,7 +290,8 @@ const arrive = guard(async (s, stops, trip, spot) => {
 });
 /** Add the place they are stopped at right now. If it is the stop they planned, mark that one instead of adding a twin. */
 const stopHere = guard(async (stops, trip, spot, p, name = '', more = {}) => {
-  say('Finding where you are…'); p ||= await here(); const twin = stops.find(s => !s.start && !s.arrived && !s.skipped && C.dist([p.lat, p.lon], [s.lat, s.lon]) < 3), put = async () => { const town = await townNear(p.lat, p.lon); await add({ ...p, town }, name || (town ? 'Stop near ' + town : 'Stop near mile ' + Math.round(C.along(cur.trip.route, p.lat, p.lon).mile)), { ...more, arrived: new Date().toISOString() }, freeze(stops, trip)); };
+  say('Finding where you are…'); p ||= await here(); const mark = stops.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop(); if (mark?.pass && C.dist([p.lat, p.lon], [mark.lat, mark.lon]) < 1) return save([{ id: mark.id, pass: false, hours: null, name: name || mark.name.replace(/^Near /, 'Stop near '), ...more }], 'You marked this place already, so it is a stop now.');
+  const twin = stops.find(s => !s.start && !s.arrived && !s.skipped && C.dist([p.lat, p.lon], [s.lat, s.lon]) < 3), put = async () => { const town = await townNear(p.lat, p.lon); await add({ ...p, town }, name || (town ? 'Stop near ' + town : 'Stop near mile ' + Math.round(C.along(cur.trip.route, p.lat, p.lon).mile)), { ...more, arrived: new Date().toISOString() }, freeze(stops, trip)); };
   if (!twin) return put(); ask(spot, `You are right by ${twin.name}, which is already on your trip. Is that where you stopped?`, [[`Yes, we’re at ${short(twin)}`, () => stampIt(twin, stops, trip)], ['No, add this as a new stop', guard(put)], ['Cancel', () => {}]]);
 });
 /** What they need on the road, on the first screen. Weeks before the trip it is about planning instead. */
@@ -300,10 +302,21 @@ function nextCard(stops, trip, settings, last, mk, soon, planned) {
   const show = () => { openMore.add(next.id); draw(); const n = document.getElementById('stop-' + next.id); n?.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
   return el('section', { className: 'box', id: 'next' }, el('h2', { textContent: early || !going ? 'Leaving' : 'Next stop' }), going ? el('b', { textContent: next ? next.name : 'The end of your road' }) : '', el('p', {}, going ? from ? 'About ' : 'Any time now' : '', at),
     el('div', { className: 'grid' }, ...(early ? [adding, dates] : [going ? next && btn('We’re at ' + short(next), () => arrive(next, stops, trip, adder), 'main') : btn('We left', () => arrive(start, stops, trip, adder), 'main'), next && directions(next), ...[['r', 'Restroom'], ['g', 'Gas']].map(([k, t]) => { const b = btn(t, () => quick(k)); b.dataset.quick = k; return b; }), adding, btn('Mark where we are', () => markHere(stops, trip), '', { id: 'markhere' })])), el('div', { id: 'near', 'aria-live': 'polite' }), adder,
-    early ? '' : el('div', { className: 'row' }, next && !next.end ? btn('Change this stop', show, 'quiet') : '', dates), early ? '' : el('p', { className: 'meta', textContent: '“Mark where we are” tells family the nearest town, never the exact spot. It is only sent when you tap.' }));
+    btn('Try a different route', () => openTry(stops, trip, settings, last, mk), 'wide', { id: 'tryroute' }), early ? '' : el('div', { className: 'row' }, next && !next.end ? btn('Change this stop', show, 'quiet') : '', dates), early ? '' : el('p', { className: 'meta', textContent: '“Mark where we are” puts this place on your list, so you can add pictures and notes to it. Family sees the nearest town and about where, never the exact spot. It is only sent when you tap.' }));
 }
 const signed = t => { const w = (localStorage['family-trips-who'] || '').trim(); return w ? w + ': ' + t : t; };
-const markHere = guard(async (stops, trip) => { say('Finding where you are…'); const p = await here(), { mile, off } = C.along(trip.route, p.lat, p.lon), town = await townNear(p.lat, p.lon); await store.put(tok, [...freeze(stops, trip), { id: C.uid(), kind: 'note', text: signed(town ? 'We are near ' + town + '.' : 'Still on the road.'), at: new Date().toISOString(), lat: p.lat, lon: p.lon, ...(off <= 25 && { mile }) }]); await refresh(); say(off <= 25 ? `Marked${town ? ' near ' + town : ''}. Family can see it, and your times start from here.` : 'Marked. You are too far off the planned road to update the times.'); });
+/** Put where they are on the list, as a place they passed. It counts no time, and takes pictures and notes like any stop. */
+const markHere = guard(async (stops, trip) => {
+  say('Finding where you are…'); const p = await here(), spot = $('near'), gapTo = s => C.dist([p.lat, p.lon], [s.lat, s.lon]), last = stops.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop(), twin = stops.find(s => !s.start && !s.arrived && !s.skipped && gapTo(s) < 3);
+  if (last && !last.start && gapTo(last) < 1) { show(last.id); return say(`You are still at ${last.name}. It is on your list, so add pictures and notes there.`); }
+  const put = async () => {
+    const town = await townNear(p.lat, p.lon), { mile, off } = C.along(trip.route, p.lat, p.lon), mk = lastMark(), at = last && !(mk && mk.at > last.arrived) ? last.mile : mk ? mk.mile : 0, id = C.uid(), name = town ? 'Near ' + town : 'On the road, mile ' + Math.round(off <= 25 ? mile : at).toLocaleString();
+    await store.put(tok, [...freeze(stops, trip), stopFrom({ name, town, lat: p.lat, lon: p.lon }, { id, mile: off <= 25 ? mile : at + .05, added: true, pass: true, hours: 0, ...((localStorage['family-trips-who'] || '').trim() && { info: `Marked by ${localStorage['family-trips-who'].trim()}.` }), arrived: new Date().toISOString() })]); await refresh(); show(id);
+    say(off <= 25 ? `Marked ${name.replace(/^./, c => c.toLowerCase())}. Add pictures or a note to it here.` : 'Marked, and it is on your list. You are too far off the planned road to update the times.');
+  };
+  if (!twin) return put(); ask(spot, `You are right by ${twin.name}, which is already on your trip. Did you stop there?`, [[`Yes, we’re at ${short(twin)}`, () => stampIt(twin, stops, trip)], ['No, just mark where we are', guard(put)], ['Cancel', () => {}]]);
+});
+const show = id => document.getElementById('stop-' + id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
 /** Add a stop anywhere: type it, use where the phone is, or tap the map. */
 function addHere(spot, stops) {
   const nm = el('input', { type: 'text', id: 'herename', maxLength: 80, placeholder: 'Optional' }), night = el('input', { type: 'checkbox', id: 'addnight' }), nights = () => night.checked ? { night: true } : {}, named = (town, p) => nm.value.trim() || (town ? 'Stop near ' + town : 'Stop near mile ' + Math.round(C.along(cur.trip.route, p.lat, p.lon).mile));
@@ -311,6 +324,16 @@ function addHere(spot, stops) {
   spot.replaceChildren(el('div', { className: 'box form' }, placeBox('Where?', guard(async p => { if (p) await add(p, p.name, nights()); }), () => { const l = stops.filter(s => s.arrived).pop() || stops[0]; return [l.lat, l.lon]; }), el('label', { className: 'check' }, night, 'Staying the night there'),
     el('p', { className: 'meta', textContent: 'Or, without typing a place:' }), btn('We’re stopped here now', () => stopHere(stops, cur.trip, spot, null, nm.value.trim(), nights()), 'main wide'), btn('Use where we are', use, 'wide'),
     btn('Pick on the map', () => { const more = nights(), name = nm.value.trim(); pickSpot(guard(async p => { const town = await townNear(p.lat, p.lon); await add({ ...p, town }, name || named(town, p), more); })); $('mapbox').scrollIntoView({ block: 'start' }); say('Tap the map where the stop is.'); }, 'wide'), el('label', { for: 'herename', textContent: 'Name for it' }), nm, btn('Cancel', () => { stopPick(); spot.replaceChildren(); }, 'wide'))); spot.querySelector('input').focus();
+}
+/** Play with other roads. Nothing on the trip changes until they say so. */
+let trial = null;
+function openTry(stops, trip, settings, last, mk) {
+  if (trial) return; const late = mk && (!last || mk.at > last.arrived), m = late ? mk.mile : last ? last.mile : 0, start = stops[0], going = !!last || !!mk, spot = m > 0 ? C.at(trip.route, m) : [start.lat, start.lon], mine = tok;
+  trial = tryout({ el, btn, say, guard, placeBox, stopFrom, clock, zone: W.zone, freeze, map: () => map,
+    hideTrip: on => { if (!map) return; for (const l of [lineLayer, rainLayer, pins]) on ? l.remove() : l.addTo(map); if (on) fnd?.layer?.remove(); map.closePopup(); map.invalidateSize(); },
+    save: async (was, next, patches) => { try { await store.reroute(mine, was, next, patches); } catch (e) { const v = e.message === 'offline' && await store.load(mine).catch(() => null); if (!v || v.stale || v.trip?.miles !== next.miles) throw e; /* it did save, only the answer got lost */ } },
+    closed: message => { trial = null; shown = ''; if (tok !== mine || !cur) return; draw(); if (message) { flash = message; refresh().then(() => { say(flash); flash = ''; }).catch(() => {}); } } },
+  { trip, items: cur.items, stops, m, from: { lat: spot[0], lon: spot[1] }, fromName: m > 0 ? late ? 'the spot you marked' : last.name : start.name, mark: mk, started: going, driveHours: cfg.driveHours });
 }
 /** Change the name, the leaving day and the day to be there. Times that have not happened yet move with it. */
 function datesBox(spot, stops, trip, settings) {
@@ -353,7 +376,7 @@ function wayBack(stops, trip, settings) {
   if (!viewTok) return say('Open your full edit link first, so both ways can be joined.', true); const mine = { edit: tok, view: viewTok }, start = stops[0], end = stops.at(-1), nights = stops.filter(s => s.night).length, hours = trip.miles / trip.mph, soon = C.likely(stops, trip.mph, lastMark()), arrive = end.arrived || soon[end.id] || end.planned || C.plan(stops, trip.depart, trip.mph)[end.id];
   endFinder(); $('below').replaceChildren(); tok = ''; cur = null; turn++;
   const once = saver(), keep = s => ({ name: s.name, town: s.town, lat: s.lat, lon: s.lon, ...hushed(s) }); interview($('app'), tools4({ create: async S => { const back = await once(S.back, S.title, S); await join(mine, back); return back; }, done: (S, back) => { flash = 'The way back is ready. Your same links open both ways.'; location.hash = `t=${back.edit}&v=${back.view}`; } }),
-    { there: { start: keep(start), end: keep(end), stops: stops.slice(1, -1), sights: [], road: null, end2: arrive, by: settings.arriveBy || null, want: { every: cfg.driveHours, perDay: nights ? Math.min(12, Math.ceil(hours / (nights + 1))) : 0 } }, back: null, title: (settings.title || trip.title) + ', coming back', note: '', album: settings.album || '', albumShared: !!settings.albumShared });
+    { there: { start: keep(start), end: keep(end), stops: stops.slice(1, -1).filter(s => !s.pass), sights: [], road: null, end2: arrive, by: settings.arriveBy || null, want: { every: cfg.driveHours, perDay: nights ? Math.min(12, Math.ceil(hours / (nights + 1))) : 0 } }, back: null, title: (settings.title || trip.title) + ', coming back', note: '', album: settings.album || '', albumShared: !!settings.albumShared });
 }
 const QUESTIONS = { arrive: 'What time did we really get to each stop?', gas: 'What did gas cost in total?', room: 'What did the room cost? Would we stay there again?', shower: 'Which showers were good? Which would we skip?', night: 'What was hard about driving at night?', forgot: 'What did we forget to pack?', best: 'What was the best part?', change: 'What would we change?' };
 function tools(settings, album, stops, trip) {
@@ -378,7 +401,7 @@ async function refresh(quiet) {
   if (v.role === 'edit' && v.items.settings?.depart) v.trip = { ...v.trip, depart: v.items.settings.depart }; if (v.view && !viewTok) viewTok = v.view; const s = JSON.stringify(v); if (quiet && (s === sig || document.querySelector('.form:not([hidden])') || document.querySelector('main').contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) return; sig = s; cur = v; draw();
 }
 async function route() {
-  const q = new URLSearchParams(location.hash.slice(1)); tok = q.get('t') || ''; viewTok = q.get('v') || ''; cur = null; wx = []; endFinder(); sig = ''; shown = ''; turn++; say(flash); flash = ''; $('below').replaceChildren(); scrollTo(0, 0);
+  const q = new URLSearchParams(location.hash.slice(1)); tok = q.get('t') || ''; viewTok = q.get('v') || ''; cur = null; wx = []; trial?.close(); endFinder(); sig = ''; shown = ''; turn++; say(flash); flash = ''; $('below').replaceChildren(); scrollTo(0, 0);
   try { await (tok ? refresh() : home()); } catch { $('app').replaceChildren(el('h1', { textContent: 'This browser is not letting the page save' }), el('p', { textContent: 'Private browsing can cause this. Try a regular window.' })); }
 }
 addEventListener('hashchange', route);

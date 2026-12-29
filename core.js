@@ -25,6 +25,7 @@ export function along(route, lat, lon) {
   return best;
 }
 export function at(route, mile) {
+  if (mile >= route.at(-1)[2]) return route.at(-1).slice(0, 2);
   const i = Math.max(1, route.findIndex(p => p[2] >= mile)), a = route[i - 1], b = route[i], t = b[2] > a[2] ? (mile - a[2]) / (b[2] - a[2]) : 0;
   return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
 }

@@ -15,3 +15,5 @@ button,.btn{font:700 17px/1.2 system-ui,Arial,sans-serif;min-height:52px;border-
 .warn{color:#8a3b00}#next h2{margin:0 0 2px;font-size:18px;color:#555}#next>b{font-size:21px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}.grid>*{min-height:56px;padding:8px 6px;text-align:center}.row .quiet{margin:0;padding:6px 8px 6px 0;min-height:44px}
 .more{margin:4px 0}.more>summary{color:#1f4d3a;text-decoration:underline;font-weight:400}#latest b{font-size:21px}ul.plan{list-style:none;padding-left:0}.links a{min-height:44px;display:inline-flex;align-items:center}.leaflet-touch .leaflet-bar a,.leaflet-bar a{width:44px;height:44px;line-height:44px}
 @media (max-width:300px){.grid{grid-template-columns:1fr}}
+
+body.trying #app,body.trying #find,body.trying #below{display:none}.grab{width:44px;height:44px;display:flex;align-items:center;justify-content:center;touch-action:none}.pin.pull{width:28px;height:28px;border:2px solid #6a3fc4;color:#6a3fc4}

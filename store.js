@@ -1,4 +1,4 @@
-// One small storage adapter. Both versions offer: create, load, put, addPhoto, photo, waiting, sync, mine.
+// One small storage adapter. Both versions offer: create, load, put, reroute, addPhoto, photo, waiting, sync, mine.
 import cfg from './config.js';
 import { forView, token } from './core.js';
 const open = new Promise((ok, no) => { const r = indexedDB.open('family-trips', 1); r.onupgradeneeded = () => { for (const [n, k] of [['trips', 'key'], ['photos', 'key'], ['out', 'n']]) r.result.createObjectStore(n, { keyPath: k, autoIncrement: n === 'out' }); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -12,6 +12,7 @@ export const phone = {
   async create(trip, items) { const rec = merge({ key: token(), edit: token(), view: token(), trip, items: {} }, items); await tx(['trips'], t => t.put(rec)); return { edit: rec.edit, view: rec.view }; },
   async load(tok) { const r = await tx(['trips'], t => find(t, tok)); if (!r) return null; return r.edit === tok ? { role: 'edit', trip: r.trip, items: r.items, view: r.view } : forView(r); },
   async put(tok, patches) { await tx(['trips'], async t => { const r = await find(t, tok); if (!r || r.edit !== tok) throw Error('This link can only look.'); await t.put(merge(r, patches)); }); },
+  async reroute(tok, was, trip, patches) { await tx(['trips'], async t => { const r = await find(t, tok); if (!r || r.edit !== tok) throw Error('This link can only look.'); Object.assign(r.trip, trip); await t.put(merge(r, patches)); }); },
   async addPhoto(tok, item, image) { await tx(['trips', 'photos'], async (t, p) => { const r = await find(t, tok); if (!r || r.edit !== tok) throw Error('This link can only look.'); await p.put({ key: item.id, image }); await t.put(merge(r, [item])); }); },
   async photo(tok, id) { const v = await this.load(tok); if (!v || !v.items[id] || v.items[id].removed) return null; const p = await tx(['photos'], s => s.get(id)); return p ? p.image : null; },
   async waiting() { return 0; }, async sync() {},
@@ -39,6 +40,8 @@ export const online = {
     });
   },
   async put(tok, patches) { await tx(['trips', 'out'], async (t, o) => { const r = await t.get(tok); if (!r || r.role !== 'edit') throw Error('This link can only look.'); await o.add({ tok, patches }); await t.put(merge(r, patches)); }); this.sync(); },
+  /** Swap the road and move its stops, all or nothing. Needs signal, and anything still waiting on this phone goes first. */
+  async reroute(tok, was, trip, patches) { await this.sync(); if (await this.waiting()) throw Error('offline'); await rpc('save_route', { p_token: tok, p_was: was, p_trip: trip, p_items: patches }, 45000); sent++; },
   async addPhoto(tok, item, image) { await tx(['trips', 'photos', 'out'], async (t, p, o) => { const r = await t.get(tok); if (!r || r.role !== 'edit') throw Error('This link can only look.'); await p.put({ key: item.id, image }); await o.add({ tok, patches: [item], image }); await t.put(merge(r, [item])); }); this.sync(); },
   async photo(tok, id) { const p = await tx(['photos'], s => s.get(id)); if (p) return p.image; try { const image = await rpc('get_photo', { p_token: tok, p_item_key: id }); if (image) await tx(['photos'], s => s.put({ key: id, image })); return image; } catch { return null; } },
   async waiting() { return (await tx(['out'], o => o.getAll())).filter(x => !x.refused).length; },
