@@ -1,5 +1,5 @@
 // Keeps the page itself on the phone so it opens with no signal. Trip data is kept by store.js, never here.
-const C = 'family-trips-6', FILES = ['./', 'app.js', 'core.js', 'places.js', 'finder.js', 'weather.js', 'interview.js', 'tryout.js', 'reroute.js', 'cities.js', 'store.js', 'config.js', 'style.css', 'vendor/leaflet.js', 'vendor/leaflet.css'];
+const C = 'family-trips-7', FILES = ['./', 'app.js', 'core.js', 'places.js', 'finder.js', 'weather.js', 'interview.js', 'tryout.js', 'reroute.js', 'cities.js', 'store.js', 'config.js', 'style.css', 'vendor/leaflet.js', 'vendor/leaflet.css'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(C).then(c => c.addAll(FILES))); });
 self.addEventListener('activate', e => e.waitUntil((async () => { for (const k of await caches.keys()) if (k.startsWith('family-trips-') && k !== C) await caches.delete(k); await self.clients.claim(); })()));
 self.addEventListener('fetch', e => {

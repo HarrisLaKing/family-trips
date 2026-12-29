@@ -21,7 +21,7 @@ The first couple sets up a trip on their own phones without help. Write down eve
 - A stop added during the trip doesn't redraw the road. **Try a different route** does (`tryout.js` for the page, `reroute.js` for the logic, `save_route` in the database). The trial stays on one phone until Use this route. Going back to the old road works on that phone only, and only until the next place is marked.
 - The route service doesn't know about closed roads or snow. The page says so.
 - The "other ways" come from `cities.js` (185 U.S. cities, made by `tools/build_cities.py`), so outside the U.S. only the quickest way shows.
-- **Mark where we are** adds a stop with `pass: true` and `hours: 0`, so it takes pictures and notes. Older marks are notes ("We are near ...") and still count.
+- **Mark where we are** adds a stop with `pass: true` and `hours: 0`, so it takes pictures and notes. Then **Where is this?** lists named places around the spot (`placesAt`, from OpenStreetMap through Photon, asked with the spot rounded to about 200 feet). Older marks are notes ("We are near ...") and still count.
 - Marking a stop asks first when the phone is more than 15 miles away, or when nobody could have driven there yet.
 - Suggested stops are the best gas and food exit within 18 miles of the mark, from OpenStreetMap. Where none is close, it is a spot on the road.
 - A trip can't be deleted yet.

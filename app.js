@@ -1,7 +1,7 @@
 import cfg from './config.js';
 import store from './store.js';
 import * as C from './core.js';
-import { suggest, townNear, drive } from './places.js';
+import { suggest, townNear, drive, placesAt } from './places.js';
 import * as W from './weather.js';
 import * as F from './finder.js';
 import { interview, speed, hushed, draft as talked, stopAt } from './interview.js';
@@ -225,7 +225,7 @@ function paintFinder() {
 }
 /** Put a place on the trip, in road order. The road on the map stays as planned. */
 const lastMark = () => Object.values(cur.items).filter(i => i.kind === 'note' && !i.removed && i.mile != null).sort(byTime).pop();
-async function add(p, name, more = {}, also = [], slot = null) { const spot = C.along(cur.trip.route, p.lat, p.lon), off = spot.off, put = slot ? C.between(spot.mile, slot[0], slot[1]) : spot, mile = put.mile; if (off > 100) throw Error(`That is ${Math.round(off)} miles from your road, so it was not added.`); await store.put(tok, [...also, stopFrom({ ...p, name }, { mile, added: true, ...(p.info && { info: p.info }), ...more })]); await refresh(); say(name + ' added.' + (put.moved ? ' It is on a different part of your road, so it went there in the list.' : '') + (off > 3 ? ` It is about ${Math.round(off)} miles off your road. The line on the map stays the same.` : '')); }
+async function add(p, name, more = {}, also = [], slot = null) { const spot = C.along(cur.trip.route, p.lat, p.lon), off = spot.off, put = slot ? C.between(spot.mile, slot[0], slot[1]) : spot, mile = put.mile; if (off > 100) throw Error(`That is ${Math.round(off)} miles from your road, so it was not added.`); const id = C.uid(), auto = !p.name && unnamed(name); if (auto) naming = id; await store.put(tok, [...also, stopFrom({ ...p, name }, { id, mile, added: true, ...(p.info && { info: p.info }), ...more })]); await refresh(); if (auto) show(id); say(name + ' added.' + (put.moved ? ' It is on a different part of your road, so it went there in the list.' : '') + (off > 3 ? ` It is about ${Math.round(off)} miles off your road. The line on the map stays the same.` : '')); }
 function draw() {
   const { role, trip, items } = cur, own = role === 'edit', all = Object.values(items), settings = items.settings || {}, app = $('app'), below = $('below'), other = own ? settings.other : trip.other;
   const title = own ? settings.title || trip.title : trip.title, album = C.albumLink((own ? settings.album : trip.album) || '');
@@ -259,7 +259,7 @@ function draw() {
         ...(ahead ? [btn(s.night ? 'Staying the night ✓' : 'Stay the night', () => save([{ id: s.id, night: !s.night }]), '', { ariaPressed: String(!!s.night) }), btn('Skip', () => save([...freeze(stops, trip), { id: s.id, skipped: true }], 'Skipped. It stays in the plan.')), btn('Change spot', () => change(s, swap, stops, trip))] : []),
         ahead || s.arrived && s === last && !s.start && !s.end ? btn('Set leave time', () => leaving(s, swap, soon[s.id] || s.planned || planned[s.id])) : '', s.start || s.end ? '' : btn('Delete stop', () => save([...freeze(stops, trip), { id: s.id, removed: true }], s.name + ' deleted. To get it back, open Removed below your stops.'))), swap,
         el('div', { className: 'links' }, ...navLinks(s)), s.skipped ? '' : sharing(s), s.end ? '' : btn('+ Add stop after this', () => addAfter(s, slot, stops), 'between'), slot);
-      body.append(el('div', { className: 'row' }, ...(s.arrived ? [picture, note] : s.skipped ? [btn('Not skipped', () => save([{ id: s.id, skipped: false }]))] : [btn(s.start ? 'We left' : 'We’re here', () => arrive(s, stops, trip, asks), 'main'), s.start ? '' : directions(s)])), asks,
+      body.append(el('div', { className: 'row' }, ...(s.arrived ? [picture, note, !s.start && !s.end && naming !== s.id ? btn(unnamed(s.name) ? 'Name this place' : 'Change name', () => { naming = s.id; draw(); show(s.id); }) : ''] : s.skipped ? [btn('Not skipped', () => save([{ id: s.id, skipped: false }]))] : [btn(s.start ? 'We left' : 'We’re here', () => arrive(s, stops, trip, asks), 'main'), s.start ? '' : directions(s)])), naming === s.id ? whereBox(s) : '', asks,
         !s.skipped && s.share === 'hide' ? el('div', { className: 'meta', textContent: 'Family can’t see this stop.' }) : !s.skipped && s.share === 'exact' ? el('div', { className: 'meta', textContent: 'Family sees the exact spot.' }) : '', more, file, box);
       const showNote = () => { if (openNote.has(s.id) && !box.childElementCount) box.replaceChildren(text, btn('Save note', () => { const v = text.value.trim(); if (!v) return text.focus(); openNote.delete(s.id); drafts.delete(s.id); save([{ id: C.uid(), kind: 'note', stop: s.id, text: v, at: new Date().toISOString() }], sees === 'hide' ? 'Note saved. Family can’t see it yet, because this stop is hidden from them.' : 'Note saved.'); })); };
       showNote();
@@ -290,7 +290,7 @@ const arrive = guard(async (s, stops, trip, spot) => {
 });
 /** Add the place they are stopped at right now. If it is the stop they planned, mark that one instead of adding a twin. */
 const stopHere = guard(async (stops, trip, spot, p, name = '', more = {}) => {
-  say('Finding where you are…'); p ||= await here(); const mark = stops.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop(); if (mark?.pass && C.dist([p.lat, p.lon], [mark.lat, mark.lon]) < 1) return save([{ id: mark.id, pass: false, hours: null, name: name || mark.name.replace(/^Near /, 'Stop near '), ...more }], 'You marked this place already, so it is a stop now.');
+  say('Finding where you are…'); p ||= await here(); const mark = stops.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop(); if (mark?.pass && C.dist([p.lat, p.lon], [mark.lat, mark.lon]) < 1) { if (!name && unnamed(mark.name)) naming = mark.id; return save([{ id: mark.id, pass: false, hours: null, name: name || mark.name.replace(/^Near /, 'Stop near '), ...more }], 'You marked this place already, so it is a stop now.'); }
   const twin = stops.find(s => !s.start && !s.arrived && !s.skipped && C.dist([p.lat, p.lon], [s.lat, s.lon]) < 3), put = async () => { const town = await townNear(p.lat, p.lon); await add({ ...p, town }, name || (town ? 'Stop near ' + town : 'Stop near mile ' + Math.round(C.along(cur.trip.route, p.lat, p.lon).mile)), { ...more, arrived: new Date().toISOString() }, freeze(stops, trip)); };
   if (!twin) return put(); ask(spot, `You are right by ${twin.name}, which is already on your trip. Is that where you stopped?`, [[`Yes, we’re at ${short(twin)}`, () => stampIt(twin, stops, trip)], ['No, add this as a new stop', guard(put)], ['Cancel', () => {}]]);
 });
@@ -305,14 +305,25 @@ function nextCard(stops, trip, settings, last, mk, soon, planned) {
     btn('Try a different route', () => openTry(stops, trip, settings, last, mk), 'wide', { id: 'tryroute' }), early ? '' : el('div', { className: 'row' }, next && !next.end ? btn('Change this stop', show, 'quiet') : '', dates), early ? '' : el('p', { className: 'meta', textContent: '“Mark where we are” puts this place on your list, so you can add pictures and notes to it. Family sees the nearest town and about where, never the exact spot. It is only sent when you tap.' }));
 }
 const signed = t => { const w = (localStorage['family-trips-who'] || '').trim(); return w ? w + ': ' + t : t; };
+/* ---- "Where is this?": after a mark, tap the place they are at instead of typing it ---- */
+let naming = ''; const around = new Map(), unnamed = n => /^(Near |Stop near |On the road, mile |Our stop$)/.test(n);
+function whereBox(s) {
+  const box = el('div', { className: 'box where', role: 'group', 'aria-label': 'Where is this?' }), name = el('input', { type: 'text', id: 'placename', maxLength: 80, placeholder: 'Or type its name', 'aria-label': 'Or type its name', value: drafts.get('name-' + s.id) || '', oninput: () => drafts.set('name-' + s.id, name.value) });
+  const close = () => { naming = ''; drafts.delete('name-' + s.id); }, pick = p => { close(); save([{ id: s.id, name: p.name, ...(p.lat != null && { lat: p.lat, lon: p.lon }) }], `Named ${p.name}.${C.shares(s) === 'town' ? ' Family still sees just the town, unless you pick Exact spot.' : ''}`); };
+  const far = m => m < .02 ? 'Right here' : m < .19 ? `About ${Math.round(m * 52.8) * 100} feet away` : `About ${m.toFixed(1)} miles away`;
+  const paint = all => { const list = around.get(s.id); box.replaceChildren(el('b', { textContent: 'Where is this?' }), ...(!list ? [el('p', { className: 'meta', textContent: 'Looking for places around you…' })] : list === 'failed' ? [el('p', { textContent: 'The list needs signal.' }), btn('Try again', look, 'wide')] : list.length ? list.slice(0, all ? 20 : 5).map(p => btn('', () => pick(p), 'wide spot')).map((b, i) => { b.append(el('span', { textContent: list[i].name }), el('small', { textContent: far(list[i].miles) })); return b; }) : [el('p', { textContent: 'No named places found right here.' })]),
+    Array.isArray(list) && list.length > 5 && !all ? btn('Show more places', () => paint(true), 'wide') : '', name, el('div', { className: 'row' }, btn('Save this name', () => { const v = name.value.trim(); if (!v) return name.focus(); pick({ name: v }); }), btn('Not now', () => { close(); draw(); }))); };
+  const look = async () => { around.delete(s.id); paint(); let list; try { list = await placesAt(s.lat, s.lon); } catch { list = 'failed'; } around.set(s.id, list); if (box.isConnected) paint(); else if (naming === s.id && cur && !trial) draw(); };
+  around.has(s.id) ? paint() : look(); return box;
+}
 /** Put where they are on the list, as a place they passed. It counts no time, and takes pictures and notes like any stop. */
 const markHere = guard(async (stops, trip) => {
   say('Finding where you are…'); const p = await here(), spot = $('near'), gapTo = s => C.dist([p.lat, p.lon], [s.lat, s.lon]), last = stops.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop(), twin = stops.find(s => !s.start && !s.arrived && !s.skipped && gapTo(s) < 3);
-  if (last && !last.start && gapTo(last) < 1) { show(last.id); return say(`You are still at ${last.name}. It is on your list, so add pictures and notes there.`); }
+  if (last && !last.start && gapTo(last) < 1) { if (unnamed(last.name)) { naming = last.id; draw(); } show(last.id); return say(`You are still at ${last.name}. It is on your list, so add pictures and notes there.`); }
   const put = async () => {
     const town = await townNear(p.lat, p.lon), { mile, off } = C.along(trip.route, p.lat, p.lon), mk = lastMark(), at = last && !(mk && mk.at > last.arrived) ? last.mile : mk ? mk.mile : 0, id = C.uid(), name = town ? 'Near ' + town : 'On the road, mile ' + Math.round(off <= 25 ? mile : at).toLocaleString();
-    await store.put(tok, [...freeze(stops, trip), stopFrom({ name, town, lat: p.lat, lon: p.lon }, { id, mile: off <= 25 ? mile : at + .05, added: true, pass: true, hours: 0, ...((localStorage['family-trips-who'] || '').trim() && { info: `Marked by ${localStorage['family-trips-who'].trim()}.` }), arrived: new Date().toISOString() })]); await refresh(); show(id);
-    say(off <= 25 ? `Marked ${name.replace(/^./, c => c.toLowerCase())}. Add pictures or a note to it here.` : 'Marked, and it is on your list. You are too far off the planned road to update the times.');
+    await store.put(tok, [...freeze(stops, trip), stopFrom({ name, town, lat: p.lat, lon: p.lon }, { id, mile: off <= 25 ? mile : at + .05, added: true, pass: true, hours: 0, ...((localStorage['family-trips-who'] || '').trim() && { info: `Marked by ${localStorage['family-trips-who'].trim()}.` }), arrived: new Date().toISOString() })]); naming = id; await refresh(); show(id);
+    say(off <= 25 ? `Marked ${name.replace(/^./, c => c.toLowerCase())}. Tap the place you’re at, if it is listed.` : 'Marked, and it is on your list. You are too far off the planned road to update the times.');
   };
   if (!twin) return put(); ask(spot, `You are right by ${twin.name}, which is already on your trip. Did you stop there?`, [[`Yes, we’re at ${short(twin)}`, () => stampIt(twin, stops, trip)], ['No, just mark where we are', guard(put)], ['Cancel', () => {}]]);
 });

@@ -16,4 +16,4 @@ button,.btn{font:700 17px/1.2 system-ui,Arial,sans-serif;min-height:52px;border-
 .more{margin:4px 0}.more>summary{color:#1f4d3a;text-decoration:underline;font-weight:400}#latest b{font-size:21px}ul.plan{list-style:none;padding-left:0}.links a{min-height:44px;display:inline-flex;align-items:center}.leaflet-touch .leaflet-bar a,.leaflet-bar a{width:44px;height:44px;line-height:44px}
 @media (max-width:300px){.grid{grid-template-columns:1fr}}
 
-body.trying #app,body.trying #find,body.trying #below{display:none}.grab{width:44px;height:44px;display:flex;align-items:center;justify-content:center;touch-action:none}.pin.pull{width:28px;height:28px;border:2px solid #6a3fc4;color:#6a3fc4}
+body.trying #app,body.trying #find,body.trying #below{display:none}.grab{width:44px;height:44px;display:flex;align-items:center;justify-content:center;touch-action:none}.spot{justify-content:space-between;gap:10px;text-align:left}.spot small{font-weight:400;font-size:15px;flex:none}.pin.pull{width:28px;height:28px;border:2px solid #6a3fc4;color:#6a3fc4}
