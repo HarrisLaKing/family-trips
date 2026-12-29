@@ -19,6 +19,9 @@ The first couple sets up a trip on their own phones without help. Write down eve
 - Gas, food and rest stops are as good as OpenStreetMap: hours and restrooms can be wrong. The side of the road is for the trip out only.
 - Weather covers the stops, not the road between them, and only the U.S.
 - A stop added during the trip doesn't redraw the road.
-- Suggested stops are a town near the 4-hour mark, not a checked rest stop or gas station.
+- Suggested stops are the best gas and food exit within 18 miles of the mark, from OpenStreetMap. Where none is close, it is a spot on the road.
 - A trip can't be deleted yet.
+- The leaving day can be changed until the trip starts (`settings.depart` wins over the trip's own). Changing it clears the frozen plan.
+- `Directions` opens Google Maps until someone taps Waze or Apple Maps under Change this stop, then it remembers.
+- A half-finished chat is kept on that phone only (`family-trips-talk`), and Back undoes one answer. The self-made form keeps its first four boxes, not changes to its stops.
 - Left out on purpose: accounts, payments, ratings.

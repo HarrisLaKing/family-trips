@@ -6,9 +6,21 @@ import { townNear } from './places.js';
 
 const HOUR = 36e5, GROUPS = { All: /./, 'Parks and nature': /park|monument|seashore|lakeshore|preserve|recreation|scenic|waterfall|arch|cave|geyser|viewpoint/i, 'Museums and history': /museum|histor|fort|battlefield|ancient|memorial|lighthouse|ship/i, 'Family fun': /zoo|aquarium|theme|attraction/i };
 const ALBUMS = { 'Google Photos': 'In Google Photos, open the album, tap Share, then Create link or Copy link.', 'Apple Photos': 'In Photos, make a Shared Album. In its settings turn on Public Website, then copy the link.', 'Something else': 'Any album works if it can give you a link that starts with https://' };
-const local = d => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16), miles = n => Math.round(n).toLocaleString();
-const day = t => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const local = d => C.toBox(d), miles = n => Math.round(n).toLocaleString();
+const day = t => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', ...(new Date(t).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }), hour: 'numeric', minute: '2-digit' });
 
+const TALK = 'family-trips-talk';
+/** A half-finished chat kept on this phone. Each road is stored once, since every answer remembers the plan before it. */
+export const draft = {
+  save(d) { const roads = [], seen = new Map(); try { localStorage[TALK] = JSON.stringify([JSON.stringify(d, (k, v) => { if (k !== 'road' || !v) return v; const t = JSON.stringify(v); if (!seen.has(t)) { seen.set(t, roads.length); roads.push(v); } return { at: seen.get(t) }; }), roads]); } catch { /* phone is full: the chat still works */ } },
+  load() { try { const [t, roads] = JSON.parse(localStorage[TALK]); return JSON.parse(t, (k, v) => k === 'road' && v ? roads[v.at] : v); } catch { return null; } },
+  clear() { localStorage.removeItem(TALK); }
+};
+/** A stop to suggest near a mile: a real exit with gas and food when there is one close, or else the spot on the road. */
+export async function stopAt(route, mile) {
+  const x = await F.pullOff(route, mile).catch(() => null), [lat, lon] = x ? [x.lat, x.lon] : C.at(route, mile), town = await townNear(lat, lon), m = x ? x.mile : mile;
+  return { name: town ? 'Near ' + town : 'Stop near mile ' + miles(m), town, lat, lon, mile: m, ...(x && { info: x.info }) };
+}
 /** On the way back, keep what family could not see on the way there hidden. */
 export const hushed = s => s.share === 'hide' || (s.added && !s.arrived && !s.share) ? { share: 'hide' } : {};
 /** Everything on one leg, in road order, with the start and end. */
@@ -20,19 +32,24 @@ export const times = L => C.plan(legStops(L), L.depart, speed(L.road));
  * T: page tools { el, btn, say, guard, placeBox, drawMap, stopFrom, road, getNav, setNav, create(S), done(S, made) }.
  * from: an existing trip to plan the way back for, or nothing for a new trip.
  */
-export function interview(root, T, from) {
-  const { el, btn, say, guard } = T, log = el('div', { className: 'chat', 'aria-live': 'polite' }), now = el('div', { className: 'chat now' }), past = [];
+export function interview(root, T, from, saved) {
+  const { el, btn, say, guard } = T, log = el('div', { className: 'chat', 'aria-live': 'polite' }), now = el('div', { className: 'chat now' }), past = [];   // past: { q, text, S, step } for every answer
   let S = from || { there: { start: null, end: null, stops: [], sights: [], road: null, depart: null, by: null, want: {} }, back: null, title: '', note: '', album: '', albumShared: false }, step = '';
-  root.replaceChildren(el('h1', { textContent: from ? 'Plan the way back' : 'Let’s plan your trip' }), log, now, T.cancel ? btn(from ? 'Back to my trip' : 'Start over', T.cancel, 'wide quiet') : '');
+  const foot0 = () => foot.replaceChildren(btn(from ? 'Back to my trip' : 'Start over', () => from || !past.length ? leave(T.cancel) : foot.replaceChildren(el('div', { className: 'box' }, el('p', { textContent: 'Start over? This clears all your answers.' }), btn('Keep my answers', foot0, 'main wide'), btn('Yes, start over', () => { draft.clear(); leave(T.cancel); }, 'wide'))), 'wide quiet'));
+  let foot; root.replaceChildren(el('h1', { textContent: from ? 'Plan the way back' : 'Let’s plan your trip' }), log, now, foot = el('div'));
   const say1 = (text, ...more) => el('div', { className: 'ask' }, el('p', { textContent: text }), ...more);
   function show(...nodes) { now.replaceChildren(...nodes.filter(Boolean)); (log.lastElementChild || root).scrollIntoView({ block: 'start', behavior: 'smooth' }); }
-  /** Keep the answer in the chat, with a way to come back to it. */
-  function answer(question, text, next) {
-    const keep = past.length, was = { S: before, step }; past.push(was); say('');
-    const entry = el('div', {}, say1(question), el('div', { className: 'reply' }, el('span', { textContent: text }), btn('Change', () => { S = structuredClone(was.S); while (log.childElementCount > keep) log.lastElementChild.remove(); past.length = keep; map(); go(was.step); }))); log.append(entry); go(next);
-  }
+  /** Keep the answer in the chat, with a way to come back to it. The phone's own Back button undoes one answer at a time. */
+  let depth = 0;   // where the Back button is in this chat
+  const line = (x, i) => el('div', {}, say1(x.q), el('div', { className: 'reply' }, el('span', { textContent: x.text }), btn('Change', () => history.go(i - depth))));
+  const keep = () => { if (!from) past.length ? draft.save({ S, step, past }) : draft.clear(); };
+  function answer(q, text, next) { const x = { q, text, S: before, step }; say(''); past.push(x); log.append(line(x, past.length - 1)); history.pushState({ talk: depth = past.length }, ''); go(next); }
+  function undo(n) { const was = past[n]; S = structuredClone(was.S); past.length = n; while (log.childElementCount > n) log.lastElementChild.remove(); foot0(); map(); go(was.step); }
+  const onback = e => { const n = e.state?.talk; if (n == null) { removeEventListener('popstate', onback); run++; T.cancel(); } else { depth = n; if (n < past.length) undo(n); else if (n > past.length) history.go(past.length - n); } };
+  /** Take the chat's own steps back out of the Back button, then go on. */
+  const leave = f => { removeEventListener('popstate', onback); run++; let done = false; const once = () => { if (!done) { done = true; f(); } }; addEventListener('popstate', once, { once: true }); setTimeout(once, 700); history.go(-(depth + 1)); };
   let before = null, run = 0;
-  const go = name => { step = name; before = structuredClone(S); const mine = ++run; Promise.resolve(steps[name](() => mine === run)).catch(e => { if (mine !== run) return; say(e.message === 'offline' ? 'No signal right now. Try again in a bit.' : e.message || 'That did not work. Try again.', true); show(say1('That did not load.'), btn('Try again', () => go(name), 'main wide')); }); };
+  const go = name => { step = name; before = structuredClone(S); keep(); const mine = ++run; Promise.resolve(steps[name](() => mine === run)).catch(e => { if (mine !== run) return; say(e.message === 'offline' ? 'No signal right now. Try again in a bit.' : e.message || 'That did not work. Try again.', true); show(say1('That did not load.'), btn('Try again', () => go(name), 'main wide')); }); };
   const choose = (q, options, extra) => show(say1(q, extra), el('div', { className: 'choices' }, ...options.map(([label, f]) => btn(label, guard(async () => f(label))))));
   const map = (L = S.back?.road ? S.back : S.there) => { if (L.road) T.drawMap(L.road.route, legStops(L).map((s, i, a) => ({ ...s, mark: s.start ? 'A' : s.end ? 'B' : String(i), title: s.name }))); else document.getElementById('mapbox').hidden = true; };
   const place = (q, set, next, near) => { show(say1(q), T.placeBox('Type a town, address or place', p => { if (p) { set(p); answer(q, p.name, next); } }, near)); now.querySelector('input').focus({ preventScroll: true }); };
@@ -41,13 +58,29 @@ export function interview(root, T, from) {
   /** Work out the road and stops for one leg. */
   async function lay(L, alive = () => true) {
     show(say1('Working out your road and stops…'));
-    if (!L.road) { let line = await T.road([L.start, L.end]); if (L.sights.length) { const order = L.sights.map(s => [C.along(line.route, s.lat, s.lon).mile, s]).sort((a, b) => a[0] - b[0]).map(x => x[1]); line = await T.road([L.start, ...order, L.end]); } if (!alive()) return; L.road = line; }
-    const r = L.road, seen = L.sights.map(s => T.stopFrom(s, { mile: C.along(r.route, s.lat, s.lon).mile, hours: 2, sight: true, info: s.info || '' })), stops = [];
-    for (const m of L.copy ? [] : C.stopsFor(r.miles, r.hours, L.want)) { if (!m.night && seen.some(s => Math.abs(s.mile - m.mile) < 45)) continue; const [lat, lon] = C.at(r.route, m.mile), town = await townNear(lat, lon); if (!alive()) return; stops.push(T.stopFrom({ name: town ? 'Near ' + town : 'Stop near mile ' + miles(m.mile), town, lat, lon }, { mile: m.mile, ...(m.night && { night: true }) })); }
-    for (const s of L.copy || []) { const a = C.along(r.route, s.lat, s.lon); if (a.off < 30 && a.mile > 10 && a.mile < r.miles - 10) stops.push(T.stopFrom(s, { mile: a.mile, ...(s.night && { night: true }), ...(s.share && { share: s.share }) })); }
+    const fresh = !L.road; if (!L.road) { let line = await T.road([L.start, L.end]); if (L.sights.length) { const order = L.sights.map(s => [C.along(line.route, s.lat, s.lon).mile, s]).sort((a, b) => a[0] - b[0]).map(x => x[1]); line = await T.road([L.start, ...order, L.end]); } if (!alive()) return; L.road = line; }
+    if (L.mine && !fresh) return map(L);
+    const r = L.road, mine = L.mine && L.stops.filter(s => !s.sight), seen = L.sights.map(s => T.stopFrom(s, { mile: C.along(r.route, s.lat, s.lon).mile, hours: 2, sight: true, info: s.info || '' })), stops = [], put = s => T.stopFrom(s, { mile: s.mile, ...(s.info && { info: s.info }), ...(s.night && { night: true }), ...(s.share && { share: s.share }) });
+    let old = (mine || L.copy || []).map(s => ({ ...s, ...C.along(r.route, s.lat, s.lon) })).filter(s => s.off < 30 && s.mile > 10 && s.mile < r.miles - 10), need = [];
+    if (!mine && L.copy) { const n = C.nightsFor(old, r.miles, r.hours, L.want.perDay); old = n.stops; need = n.need.map(mile => ({ mile, night: true })); }
+    stops.push(...old.map(put));
+    for (const m of mine ? [] : L.copy ? need : C.stopsFor(r.miles, r.hours, L.want)) { if (!m.night && seen.some(s => Math.abs(s.mile - m.mile) < 45)) continue; const s = await stopAt(r.route, m.mile); if (!alive()) return; stops.push(put({ ...s, night: m.night })); }
     L.stops = [...stops, ...seen].sort((a, b) => a.mile - b.mile); if (alive()) map(L);
   }
-  const list = (L, wx) => { const t = times(L), rows = legStops(L).map(s => { const w = el('div', { className: 'meta' }), soon = new Date(t[s.id]) - Date.now() < 6.5 * 864e5; if (wx && soon) { wx.push(() => w.textContent = W.line(s, t[s.id])); } return el('li', {}, el('b', { textContent: s.name }), el('div', { textContent: day(t[s.id]) + (s.night ? '. Staying the night.' : s.sight ? '. Sightseeing, about 2 hours.' : '') }), w); }); return el('ol', { className: 'plan', start: 0 }, ...rows); };
+  const late = (s, t) => { const h = ((new Date(t).getUTCHours() + Math.round(s.lon / 15)) % 24 + 24) % 24; return s.sight && (h >= 17 || h < 8); };
+  const list = (L, wx) => { const t = times(L), rows = legStops(L).map((s, i) => { const w = el('div', { className: 'meta' }), soon = new Date(t[s.id]) - Date.now() < 6.5 * 864e5; if (wx && soon) { wx.push(() => w.textContent = W.line(s, t[s.id])); } return el('li', {}, el('b', { textContent: `${s.start ? 'A' : s.end ? 'B' : i}. ${s.name}` }), el('div', { textContent: day(t[s.id]) + (s.night ? '. Staying the night.' : s.sight ? '. Sightseeing, about 2 hours.' : '') }), late(s, t[s.id]) ? el('div', { className: 'warn', textContent: 'That is early or late in the day. It may be closed.' }) : null, w); }); return el('ul', { className: 'plan' }, ...rows); };
+  /** The same list, folded, so the answers stay on the screen. */
+  const folded = L => { const n = L.stops.length; return el('details', {}, el('summary', { textContent: n ? `See the ${n === 1 ? 'stop' : n + ' stops'} and times` : 'See the times' }), list(L)); };
+  /** Change the stops right here, then come back to the same question. */
+  function edit(L, again) {
+    const box = el('div'), near = () => C.at(L.road.route, L.road.miles / 2), mine = () => { L.mine = true; map(L); paint(); }, add = el('div');
+    const paint = () => box.replaceChildren(...(L.stops.length ? L.stops.map(s => el('div', { className: 'found' }, el('b', { textContent: s.name }), el('div', { className: 'meta', textContent: `${miles(s.mile)} miles in${s.night ? '. Staying the night.' : ''}` }), el('div', { className: 'row' }, btn('Take out', () => { L.stops = L.stops.filter(x => x !== s); if (s.sight) L.sights = L.sights.filter(x => x.name !== s.name); mine(); }, '', { 'aria-label': 'Take out ' + s.name }), s.sight ? '' : btn(s.night ? 'Staying the night ✓' : 'Stay the night', () => { s.night = !s.night; mine(); }, '', { ariaPressed: String(!!s.night) })))) : [el('p', { textContent: 'No stops yet.' })]));
+    const input = () => T.placeBox('Add a stop', p => { if (!p) return; const a = C.along(L.road.route, p.lat, p.lon); if (a.off > 100) return say(`That is ${miles(a.off)} miles from your road. Pick something closer.`, true); L.stops = [...L.stops, T.stopFrom(p, { mile: a.mile, away: a.off > 2 })].sort((x, y) => x.mile - y.mile); mine(); add.replaceChildren(input()); }, near);
+    add.append(input()); paint();
+    show(say1('Change your stops.'), box, add, btn('Done', guard(async () => {
+      if (L.stops.some(s => s.away)) { say('Drawing the road through your new stop…'); L.road = await T.road([L.start, ...L.stops, L.end]); for (const s of L.stops) { delete s.away; s.mile = C.along(L.road.route, s.lat, s.lon).mile; } L.stops.sort((a, b) => a.mile - b.mile); say(''); map(L); }
+      before = structuredClone(S); keep(); again(); }), 'main wide'));
+  }
   const totals = L => { const t = times(L); return `${miles(L.road.miles)} miles, about ${Math.round(L.road.hours)} hours of driving. Start to finish with stops: ${C.span(new Date(t.end) - new Date(L.depart))}.`; };
   /** The latest sensible time to leave and still make it with some hours to spare: 8 AM if one works, or else any hour from 5 AM to 8 PM. */
   function leaveAt(L, room, after, before) {
@@ -56,14 +89,15 @@ export function interview(root, T, from) {
   }
   /** Does the plan meet the time they gave? Offers ways to fix it. */
   function fit(L, next, arriving) {
-    const end = new Date(times(L).end), q = `With these stops, you would ${arriving} ${day(end)}.`; if (!L.by) return choose(q + ' Does that work?', [['Yes', () => answer(q, 'That works', next)]], list(L));
+    const no = ['No, change the stops', () => edit(L, () => fit(L, next, arriving))];
+    const end = new Date(times(L).end), q = `With these stops, you would ${arriving} ${day(end)}.`; if (!L.by) return choose(q + ' Does that work?', [['Yes', () => answer(q, 'That works', next)], no], folded(L));
     const spare = new Date(L.by) - end, slower = [4, 5, 6, 7, 8, 9].filter(n => L.want.perDay ? n < L.want.perDay : L.road.hours > n), opts = [];
     const tryDay = n => { const w = { ...L.want, perDay: n }, p = C.stopsFor(L.road.miles, L.road.hours, w).map((m, i) => ({ id: 'x' + i, ...m })); return new Date(L.by) - new Date(C.plan([{ id: 'start', start: true, mile: 0 }, ...p, ...L.stops.filter(s => s.sight), { id: 'end', end: true, mile: L.road.miles }], L.depart, speed(L.road)).end); };
-    if (spare < 0) { const n = L.want.perDay && [L.want.perDay + 2, L.want.perDay + 4].find(n => n <= 12 && tryDay(n) >= 0); if (n) opts.push([`Drive about ${n} hours a day`, async l => { L.want.perDay = n; delete L.copy; await lay(L); answer(q, l, next); }]); const early = leaveAt(L, 0, L === S.back ? Math.max(Date.now(), +new Date(S.there.end2 || times(S.there).end)) : Date.now(), +new Date(L.depart)); if (early) opts.push(['Leave earlier, ' + day(early), l => { L.depart = early.toISOString(); answer(q, l, next); }]); opts.push(['Keep it. Later is fine', l => answer(q, l, next)]); return choose(`${q} That is ${C.span(spare)} later than you wanted.`, opts, list(L)); }
-    if (spare < 6 * HOUR) return choose(`${q} That is right on time, with ${C.span(spare)} to spare.`, [['Looks good', l => answer(q, l, next)]], list(L));
+    if (spare < 0) { const n = L.want.perDay && [L.want.perDay + 2, L.want.perDay + 4].find(n => n <= 12 && tryDay(n) >= 0); if (n) opts.push([`Drive about ${n} hours a day`, async l => { L.want.perDay = n; delete L.copy; delete L.mine; await lay(L); answer(q, l, next); }]); const early = leaveAt(L, 0, L === S.back ? Math.max(Date.now(), +new Date(S.there.end2 || times(S.there).end)) : Date.now(), +new Date(L.depart)); if (early) opts.push(['Leave earlier, ' + day(early), l => { L.depart = early.toISOString(); answer(q, l, next); }]); opts.push(['Keep it. Later is fine', l => answer(q, l, next)], ['Change the stops', no[1]]); return choose(`${q} That is ${C.span(spare)} later than you wanted.`, opts, folded(L)); }
+    if (spare < 6 * HOUR) return choose(`${q} That is right on time, with ${C.span(spare)} to spare.`, [['Looks good', l => answer(q, l, next)], no], folded(L));
     opts.push(['Get there early', l => answer(q, l, next)]); const late = leaveAt(L, 2, +new Date(L.depart), +new Date(L.by)); if (late) opts.push(['Leave later, ' + day(late), l => { L.depart = late.toISOString(); answer(q, l, next); }]);
-    const easy = slower.find(n => tryDay(n) >= HOUR); if (easy) opts.push([`Take it easy, about ${easy} hours of driving a day`, async l => { L.want.perDay = easy; delete L.copy; await lay(L); answer(q, l, next); }]);
-    choose(`${q} That leaves ${C.span(spare)} to spare. What would you like to do with it?`, opts, list(L));
+    const easy = slower.find(n => tryDay(n) >= HOUR); if (easy) opts.push([`Take it easy, about ${easy} hours of driving a day`, async l => { L.want.perDay = easy; delete L.copy; delete L.mine; await lay(L); answer(q, l, next); }]);
+    opts.push(['Change the stops', no[1]]); choose(`${q} That leaves ${C.span(spare)} to spare. What would you like to do with it?`, opts, folded(L));
   }
   /** Choose from the national list. */
   async function pick(L, next, alive) {
@@ -81,20 +115,20 @@ export function interview(root, T, from) {
 
   const steps = {
     start: () => place('Where are you starting?', p => S.there.start = p, 'end'),
-    end: () => place('Where are you going?', p => S.there.end = p, 'when', () => [S.there.start.lat, S.there.start.lon]),
-    when() { const d = new Date(Date.now() + 864e5), q = 'When do you want to leave?'; d.setHours(8, 0, 0, 0); time(q, d, t => { S.there.depart = t.toISOString(); answer(q, day(t), 'by'); }); },
+    end: () => place('Where are you going?', p => S.there.end = p, 'when'),
+    when() { const d = new Date(Date.now() + 864e5), q = 'When do you want to leave?'; d.setHours(8, 0, 0, 0); time(q, S.there.depart || d, t => { if (C.past(t)) throw Error(`${day(t)} has already passed. Check the day and the year.`); S.there.depart = t.toISOString(); answer(q, day(t), 'by'); }); },
     by() { const q = 'When do you want to get there?'; time(q, new Date(+new Date(S.there.depart) + 2 * 864e5), t => { if (t <= new Date(S.there.depart)) throw Error('That is before you leave.'); S.there.by = t.toISOString(); answer(q, 'By ' + day(t), 'nav'); }, ['No set time', () => { S.there.by = null; answer(q, 'No set time', 'nav'); }]); },
     nav() { const q = 'Which map app do you like for directions?'; choose(q, [['Google Maps', 'google'], ['Apple Maps', 'apple'], ['Waze', 'waze'], ['Something else', 'other']].map(([l, k]) => [l, () => { T.setNav(k); answer(q, l, 'stops'); }])); },
     async stops(alive) { const L = S.there; show(say1('Finding the road…')); L.road = await T.road([L.start, L.end]); if (!alive()) return; before = structuredClone(S); map(L); const q = `It’s ${miles(L.road.miles)} miles, about ${Math.round(L.road.hours)} hours of driving. Do you want to plan stops?`; choose(q, [['Yes', l => answer(q, l, 'how')], ['No', l => { L.want = {}; answer(q, l, L.road.hours > 9 ? 'days' : 'sights'); }]]); },
     how() { const L = S.there, q = 'How often do you want to stop?', next = L.road.hours > 9 ? 'days' : 'suggest', n = el('input', { type: 'number', min: 1, max: 20, inputMode: 'numeric', 'aria-label': 'Number of stops' });
       choose(q, [2, 3, 4, 5].map(h => [`Every ${h} hours`, l => { L.want = { every: h }; answer(q, l, next); }])); now.append(el('p', { textContent: 'Or, if you know how many stops you want:' }), n, btn('Use that many', guard(async () => { const c = Math.round(+n.value); if (!(c >= 1 && c <= 20)) throw Error('Type a number from 1 to 20.'); L.want = { count: c }; answer(q, `${c} stop${c > 1 ? 's' : ''}`, next); }), 'wide')); },
     days: () => perDay(S.there, 'That is a long drive. How much do you want to drive in a day?', 'suggest'),
-    async suggest(alive) { const L = S.there; await lay(L, alive); if (!alive()) return; before = structuredClone(S); const q = L.stops.length ? 'Here is a route with stops. You can change any of them later.' : 'Here is your route.'; choose(`${q} ${totals(L)}`, [['Looks good', l => answer(q, l, 'sights')]], list(L)); },
+    async suggest(alive) { const L = S.there; await lay(L, alive); if (!alive()) return; before = structuredClone(S); const q = L.stops.length ? 'Here is a route with stops. You can change any of them later.' : 'Here is your route.'; const ask = () => choose(`${q} ${totals(L)}`, [['Looks good', l => answer(q, l, 'sights')], ['Change something', () => edit(L, ask)]], list(L)); ask(); },
     sights() { const q = 'Is there time for sightseeing or detours?'; choose(q, [['Yes', l => answer(q, l, 'mind')], ['No', l => answer(q, l, 'fit')]]); },
     mind() { const q = 'Do you have places in mind, or do you want to see options?'; choose(q, [['I have places in mind', l => answer(q, l, 'mine')], ['Show me options', l => answer(q, l, 'options')]]); },
     mine: () => mind(S.there, 'updated', 'options'),
     options: alive => pick(S.there, 'updated', alive),
-    async updated(alive) { const L = S.there; await lay(L, alive); if (!alive()) return; before = structuredClone(S); if (!L.sights.length) return go('fit'); const q = 'Here is your new map with those places on it.'; choose(`${q} ${totals(L)}`, [['Looks good', l => answer(q, l, 'fit')]], list(L)); },
+    async updated(alive) { const L = S.there; await lay(L, alive); if (!alive()) return; before = structuredClone(S); if (!L.sights.length) return go('fit'); const q = 'Here is your new map with those places on it.'; const ask = () => choose(`${q} ${totals(L)}`, [['Looks good', l => answer(q, l, 'fit')], ['Change something', () => edit(L, ask)]], list(L)); ask(); },
     fit: () => fit(S.there, 'else', 'get there'),
     else() { const q = 'Anything else to remember for this trip?', t = el('textarea', { rows: 3, maxLength: 2000, 'aria-label': q, value: S.note }); show(say1(q, el('p', { className: 'meta', textContent: 'This is saved as a note only you can see.' })), t, btn('Save it', () => { S.note = t.value.trim(); answer(q, S.note || 'Nothing else', 'round'); }, 'main wide'), btn('Nothing else', () => { S.note = ''; answer(q, 'Nothing else', 'round'); }, 'wide')); },
     round() { const q = 'Is this a round trip?'; choose(q, [['Yes', l => answer(q, l, 'backwhen')], ['No', l => { S.back = null; answer(q, l, 'pictures'); }]]); },
@@ -111,9 +145,10 @@ export function interview(root, T, from) {
     name() { const q = 'What do you want to call this trip?', i = el('input', { type: 'text', maxLength: 60, placeholder: 'Summer road trip', 'aria-label': q, value: S.title }); show(say1(q), i, btn('Next', () => { S.title = i.value.trim() || 'Our trip'; answer(q, S.title, 'summary'); }, 'main wide')); },
     summary() {
       const wx = [], legs = [...(from ? [] : [['Going there', S.there]]), ...(S.back ? [['Coming back', S.back]] : [])], paint = () => wx.forEach(f => f()), body = legs.map(([n, L]) => el('section', {}, legs.length > 1 ? el('h2', { textContent: n }) : '', el('p', { textContent: totals(L) }), list(L, wx)));
-      const make = btn(from ? 'Add the way back' : 'Create my trip', guard(async () => { make.disabled = true; make.textContent = 'Saving…'; try { T.done(S, await T.create(S)); } finally { make.disabled = false; make.textContent = from ? 'Add the way back' : 'Create my trip'; } }), 'main wide');
+      const make = btn(from ? 'Add the way back' : 'Create my trip', guard(async () => { if (!from && C.past(S.there.depart)) throw Error('Your leaving day has passed. Tap Change beside it.'); make.disabled = true; make.textContent = 'Saving…'; try { const made = await T.create(S); draft.clear(); leave(() => T.done(S, made)); } finally { make.disabled = false; make.textContent = from ? 'Add the way back' : 'Create my trip'; } }), 'main wide');
       map(legs[0][1]); show(say1('Here is the whole plan.'), ...body, el('p', { className: 'meta', textContent: 'Times are in this phone’s time zone until the trip is made. Forecasts reach about 6 days out.' }), make); const soon = legs.flatMap(([, L]) => { const t = times(L); return legStops(L).filter(s => new Date(t[s.id]) - Date.now() < 6.5 * 864e5); }); if (soon.length) { paint(); W.update(soon, paint); }
     }
   };
-  go(from ? 'backwhen' : 'start');
+  foot0(); addEventListener('popstate', onback); history.pushState({ talk: 0 }, '');
+  if (saved) { S = saved.S; past.push(...saved.past); past.forEach((x, i) => { log.append(line(x, i)); history.pushState({ talk: depth = i + 1 }, ''); }); map(); go(saved.step); } else go(from ? 'backwhen' : 'start');
 }

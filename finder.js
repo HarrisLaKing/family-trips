@@ -44,3 +44,10 @@ export async function load(route, from, onpart, alive) {
   const worker = async () => { while (todo.length && alive()) { const s = todo.shift(); try { all.push(...match(route, s.key, await file(s.key))); } catch { missed++; } n++; onpart(all, n, n + todo.length, missed); await new Promise(r => setTimeout(r)); } };
   await Promise.all([worker(), worker(), worker()]); return { all, missed };
 }
+/** The best place to pull off near a mile: gas by the road, with the most food and gas around it. Null when nothing is close or the list won't load. */
+export async function pullOff(route, mile, reach = 18) {
+  const end = route.at(-1)[2], part = route.filter(p => p[2] >= mile - reach && p[2] <= mile + reach); if (part.length < 2) return null;
+  const have = new Set(await file('index')), rows = (await Promise.all(squares(part, 2).filter(s => have.has(s.key)).map(async s => match(part, s.key, await file(s.key))))).flat().filter(p => 'gf'.includes(p.k) && p.off <= 1.5 && p.mile > 5 && p.mile < end - 5);
+  let best = null; for (const p of rows) { if (p.k !== 'g' || p.off > 1) continue; const by = rows.filter(q => q !== p && C.dist([p.lat, p.lon], [q.lat, q.lon]) < .8), score = Math.abs(p.mile - mile) / 4 + p.off * 4 - Math.min(8, by.length) / 2; if (!best || score < best.score) best = { ...p, by, score }; }
+  if (!best) return null; const names = [...new Set([best.name, ...best.by.map(q => q.name)])].filter(n => !/^(gas|fast food|gas station)$/i.test(n)); return { lat: best.lat, lon: best.lon, mile: best.mile, info: names.length ? `Nearby: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}.` : 'Gas nearby.' };
+}

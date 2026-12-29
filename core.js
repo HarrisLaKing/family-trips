@@ -89,3 +89,13 @@ export const publicRoute = route => { const out = []; for (const p of route) { c
 export function toBox(t, tz) { const d = new Date(t); if (!tz) return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(d).map(x => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`; }
 /** The moment a date box means in that zone. */
 export function fromBox(v, tz) { if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v)) return null; if (!tz) return new Date(v); const want = Date.parse(v.slice(0, 16) + 'Z'); let t = want; for (let i = 0; i < 2; i++) t += want - Date.parse(toBox(t, tz) + 'Z'); return new Date(t); }
+/** Nights for a list of stops picked earlier (each with a mile), worked out fresh for this direction: the stop nearest the end of each day's driving, or a new spot where none is close. Returns the stops with night set, plus the miles still needing one. */
+export function nightsFor(stops, miles, hours, perDay) {
+  const out = stops.map(s => ({ ...s, night: false })), need = [], reach = miles / hours * 1.25;
+  for (const t of stopsFor(miles, hours, { perDay }).filter(x => x.night)) { const s = out.filter(x => !x.night).sort((a, b) => Math.abs(a.mile - t.mile) - Math.abs(b.mile - t.mile))[0]; if (s && Math.abs(s.mile - t.mile) <= reach) s.night = true; else need.push(t.mile); }
+  return { stops: out, need };
+}
+/** A leaving day that has already gone by. Earlier today is fine: they may be on the road already. */
+export const past = t => +new Date(t) < Date.now() - 12 * HOUR;
+/** The town in a "We are near" note, or '' for any other note. */
+export const nearNote = text => (/^(?:[^:]{1,40}: )?We are near (.+)\.$/.exec(text || '') || [])[1] || '';
