@@ -3,16 +3,22 @@ import * as C from './core.js';
 export const KINDS = { r: ['Rest stops', '#ffffff', 1.5], g: ['Gas', '#e8590c', 10], f: ['Fast food', '#f2c14e', 10], s: ['Restaurants', '#c2255c', 10], m: ['Must see', '#7048e8', 20] };
 /** Must-see places are saved with a trip: rows of [name, lat, lon, about]. */
 export const sights = (route, items) => Object.values(items).filter(i => i.kind === 'settings' && Array.isArray(i.sights)).flatMap(i => i.sights).map(([name, lat, lon, info]) => ({ k: 'm', name, lat, lon, info, side: 0, ...C.along(route, lat, lon) })).filter(p => p.off <= KINDS.m[2]);
+/** Sightseeing spots near the road from the national list, best known first. A big park counts from its edge. */
+export async function loadSights(route, alive = () => true) {
+  const have = new Set(await file('index', 'sights/')), todo = squares(route, KINDS.m[2]).filter(s => have.has(s.key)), all = []; let missed = 0;
+  const worker = async () => { while (todo.length && alive()) { const s = todo.shift(); try { for (const [name, lat, lon, info, rank, reach] of await file(s.key, 'sights/')) { const a = C.along(route, lat, lon), off = Math.max(0, a.off - reach); if (off <= KINDS.m[2]) all.push({ k: 'm', name, lat, lon, info, rank, side: 0, mile: a.mile, off }); } } catch { missed++; } await new Promise(r => setTimeout(r)); } };
+  await Promise.all([worker(), worker(), worker()]); if (missed && !all.length) throw Error('offline'); return all.sort((a, b) => b.rank - a.rank || a.off - b.off);
+}
 const CACHE = 'family-places-1', PAD = 10;
-async function file(name) {
-  const u = 'data/' + name + '.json'; let c = null; try { c = await caches.open(CACHE); const hit = await c.match(u); if (hit) return hit.json(); } catch { /* no storage: just fetch it */ }
+async function file(name, dir = 'data/') {
+  const u = dir + name + '.json'; let c = null; try { c = await caches.open(CACHE); const hit = await c.match(u); if (hit) return hit.json(); } catch { /* no storage: just fetch it */ }
   const r = await fetch(u, { signal: AbortSignal.timeout(60000) }); if (!r.ok) throw Error('offline'); if (c) try { await c.put(u, r.clone()); } catch { /* phone is full */ } return r.json();
 }
-/** The half-degree squares within 10 miles of the road, in road order. */
-export function squares(route) {
+/** The half-degree squares near the road (10 miles unless told otherwise), in road order. */
+export function squares(route, pad = PAD) {
   const out = new Map();
   for (let i = 0; i < route.length; i++) { const a = route[i], b = route[Math.min(i + 1, route.length - 1)], n = Math.ceil(C.dist(a, b) / 8) || 1;
-    for (let k = 0; k < n; k++) { const la = a[0] + (b[0] - a[0]) * k / n, lo = a[1] + (b[1] - a[1]) * k / n, p = PAD / 69, q = p / Math.cos(la * Math.PI / 180);
+    for (let k = 0; k < n; k++) { const la = a[0] + (b[0] - a[0]) * k / n, lo = a[1] + (b[1] - a[1]) * k / n, p = pad / 69, q = p / Math.cos(la * Math.PI / 180);
       for (const y of [la - p, la, la + p]) for (const x of [lo - q, lo, lo + q]) { const key = Math.floor(y * 2) + '_' + Math.floor(x * 2); if (!out.has(key)) out.set(key, a[2]); } } }
   return [...out].map(([key, mile]) => ({ key, mile }));
 }

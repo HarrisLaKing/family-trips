@@ -34,12 +34,25 @@ export function breaks(miles, hours, every) {
 }
 export const inOrder = stops => stops.filter(s => !s.removed).sort((a, b) => (a.end - 0 || 0) - (b.end - 0 || 0) || (b.start - 0 || 0) - (a.start - 0 || 0) || a.mile - b.mile);
 /** Hours at a stop. A stop can carry its own: hours (0 = just driving through) and nightHours. */
-const stay = (s, t) => s.start || s.end ? 0 : (s.night ? s.nightHours ?? (s.tz ? morning(t, s.tz) : 10) : s.hours ?? 1) * HOUR;
-/** Where the time zone is known, a night is at least 8 hours and ends no earlier than 8 AM there. */
-function morning(t, tz) { const [h, m] = new Date(t + 8 * HOUR).toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' }).split(':').map(Number); return 8 + Math.max(0, 8 - h - m / 60); }
+const leaves = (s, t) => s.leave ? Math.max(t, +new Date(s.leave)) : t + stay(s, t);
+const stay = (s, t) => s.start || s.end ? 0 : (s.night ? s.nightHours ?? (s.tz || s.lon < -45 ? morning(t, s.tz || 'Etc/GMT+' + Math.min(12, Math.round(-s.lon / 15))) : 10) : s.hours ?? 1) * HOUR;
+/** A night is at least 8 hours and ends no earlier than 8 AM there; one that starts in the day lasts until the next morning. Without a known time zone it goes by the longitude. */
+function morning(t, tz) { const [h, m] = new Date(t + 8 * HOUR).toLocaleTimeString('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit' }).split(':').map(Number); const at = h + m / 60; return 8 + (at >= 17 ? 32 - at : Math.max(0, 8 - at)); }
 export const plan = (stops, depart, mph) => walk(inOrder(stops), +new Date(depart), 0, mph);
 function walk(list, t, mile, mph) {
-  const out = {}; for (const s of list) { t += Math.max(0, s.mile - mile) / mph * HOUR; mile = Math.max(mile, s.mile); out[s.id] = new Date(t).toISOString(); t += stay(s, t); } return out;
+  const out = {}; for (const s of list) { t += Math.max(0, s.mile - mile) / mph * HOUR; mile = Math.max(mile, s.mile); out[s.id] = new Date(t).toISOString(); t = leaves(s, t); } return out;
+}
+/** Where to stop: { every } hours or { count } stops, with nights so no day has much more than perDay hours of driving. Returns [{ mile, night }]. */
+export function stopsFor(miles, hours, { every = 0, count = 0, perDay = 0 } = {}) {
+  const days = perDay ? Math.ceil(hours / perDay - .1) : 1, day = hours / Math.max(1, days), out = [];
+  for (let d = 1; d < days; d++) out.push({ h: day * d, night: true });
+  if (every) for (let d = 0; d < Math.max(1, days); d++) for (let h = every; day - h > 1; h += every) out.push({ h: day * d + h, night: false });
+  else if (count) { const plain = Math.max(0, count - out.length), step = hours / (plain + 1); for (let i = 1; i <= plain; i++) if (!out.some(o => o.night && Math.abs(o.h - step * i) < .75)) out.push({ h: step * i, night: false }); }
+  return out.sort((a, b) => a.h - b.h).map(o => ({ mile: miles * o.h / hours, night: o.night }));
+}
+/** "1 day 19 hours", "3 hours", "40 minutes" */
+export function span(ms) {
+  const m = Math.round(Math.abs(ms) / 6e4), n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`; if (m < 60) return n(m, 'minute'); const h = Math.round(m / 60); return h < 24 ? n(h, 'hour') : n(Math.floor(h / 24), 'day') + (h % 24 ? ' ' + n(h % 24, 'hour') : '');
 }
 /** Mile for a stop added right after another. It keeps that place in the list, unless it is really more than 25 miles outside that stretch. */
 export function between(mile, after, next) {
@@ -51,7 +64,7 @@ export function likely(stops, mph, spot) {
   const on = inOrder(stops).filter(s => !s.skipped), last = on.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop();
   if (spot && (!last || spot.at > last.arrived)) return walk(on.filter(s => !s.arrived && s.mile >= spot.mile - 3), +new Date(spot.at), spot.mile, mph);
   if (!last) return {};
-  return walk(on.filter(s => !s.arrived && s.mile >= last.mile), +new Date(last.arrived) + stay(last, +new Date(last.arrived)), last.mile, mph);
+  return walk(on.filter(s => !s.arrived && s.mile >= last.mile), leaves(last, +new Date(last.arrived)), last.mile, mph);
 }
 export function albumLink(text) {
   if (!text.trim()) return '';
@@ -69,6 +82,10 @@ export function forView(rec) {
   stops.forEach((s, n) => out[s.id] = { id: s.id, kind: 'stop', order: n, town: s.town || 'A stop', ...(s.share === 'exact' && { name: s.name }), lat: round(s.lat, s.share === 'exact'), lon: round(s.lon, s.share === 'exact'), ...(s.start && { start: true }), ...(s.end && { end: true }), ...(s.arrived && { arrived: s.arrived }) });
   for (const i of items) if ((i.kind === 'note' || i.kind === 'photo') && !i.removed && !i.hide && (!i.stop || seen.has(i.stop)))
     out[i.id] = { id: i.id, kind: i.kind, at: i.at, ...(i.stop && { stop: i.stop }), ...(i.text && { text: i.text }) };
-  return { role: 'view', trip: { title: settings.title || rec.trip.title, routePublic: rec.trip.routePublic, album: settings.albumShared ? settings.album || '' : '' }, items: out };
+  return { role: 'view', trip: { title: settings.title || rec.trip.title, routePublic: rec.trip.routePublic, album: settings.albumShared ? settings.album || '' : '', ...(settings.other?.view && { other: { view: settings.other.view, dir: settings.other.dir } }) }, items: out };
 }
 export const publicRoute = route => { const out = []; for (const p of route) { const q = [+p[0].toFixed(2), +p[1].toFixed(2)]; if (!out.length || out.at(-1)[0] !== q[0] || out.at(-1)[1] !== q[1]) out.push(q); } return out; };
+/** What a clock reads in a zone, for a date box; with no zone it is this phone's clock. */
+export function toBox(t, tz) { const d = new Date(t); if (!tz) return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(d).map(x => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`; }
+/** The moment a date box means in that zone. */
+export function fromBox(v, tz) { if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v)) return null; if (!tz) return new Date(v); const want = Date.parse(v.slice(0, 16) + 'Z'); let t = want; for (let i = 0; i < 2; i++) t += want - Date.parse(toBox(t, tz) + 'Z'); return new Date(t); }
