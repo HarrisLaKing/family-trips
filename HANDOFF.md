@@ -1,6 +1,6 @@
 # HANDOFF: Family Trips
 
-**State, 2026-12-29:** online sharing is on. Saved in its own Supabase project (`family-trips`), hosted on GitHub Pages. Tested with two phone-size browsers on the real database.
+**State, 2027-01-01:** online sharing is on. Saved in its own Supabase project (`family-trips`), hosted on GitHub Pages. Tested with two phone-size browsers on the real database.
 
 **The test that matters:** can a family member set up their own trip without help?
 
@@ -13,7 +13,8 @@ The first couple sets up a trip on their own phones without help. Write down eve
 
 ## Known limits
 - The national sights list (`sights/`, made by `tools/build_sights.py` from OpenStreetMap) is a list of names and places, not reviews. Phones keep the list once loaded, so a new version needs a new cache name in `finder.js`.
-- A round trip is two trips that point at each other (`settings.other`). Family gets only the other view-only link.
+- A round trip is two trips that point at each other (`settings.other`). Family gets only the other view-only link. Once the end of the way there is marked, its link opens on the way back (`onBack` in `app.js`), and the way there is a dropdown under it (`thereBox`). `&stay=1` in the address opens the way there on its own page.
+- **Trip recap** (`recap.js`) records a video on the phone in real time, about as long as the video itself (2 to 3 minutes for 35 pictures). It uses only what the view-only link may see. At most 80 pictures. It has no sound, and album or Drive videos are not in it. Older Android browsers may save it as `.webm`, which iPhones may not play.
 - The chat (`interview.js`) has set questions and no AI. Dates typed in the chat are in the phone's time zone; on the trip page they are local to the stop once its forecast has loaded.
 - Pictures put in a linked Drive folder don't show on the page.
 - Gas, food and rest stops are as good as OpenStreetMap: hours and restrooms can be wrong. The side of the road is for the trip out only.

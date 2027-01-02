@@ -6,6 +6,7 @@ import * as W from './weather.js';
 import * as F from './finder.js';
 import { interview, speed, hushed, draft as talked, stopAt } from './interview.js';
 import { tryout } from './tryout.js';
+import { record, canRecord } from './recap.js';
 
 const $ = i => document.getElementById(i);
 const el = (t, p = {}, ...k) => { const n = document.createElement(t); for (const [a, v] of Object.entries(p)) a.includes('-') || a === 'for' ? n.setAttribute(a, v) : n[a] = v; n.append(...k.filter(x => x != null && x !== false)); return n; };
@@ -36,7 +37,7 @@ function placeBox(label, onpick, near, value = '') {
 let map, lineLayer, rainLayer, pins, shown = '', picking = null;
 function drawMap(line, stops) {
   $('mapbox').hidden = false; if (!window.L) return;
-  if (!map) { map = L.map('map'); L.tileLayer(cfg.tiles, { maxZoom: 18, attribution: cfg.credit }).addTo(map); lineLayer = L.layerGroup().addTo(map); rainLayer = L.layerGroup().addTo(map); map.on('click', e => { const f = picking; if (!f) return; picking = null; pins.addTo(map); fnd?.layer?.addTo(map); f({ lat: e.latlng.lat, lon: e.latlng.lng }); }); pins = L.layerGroup().addTo(map); }
+  if (!map) { map = L.map('map'); L.tileLayer(cfg.tiles, { maxZoom: 18, attribution: cfg.credit, crossOrigin: 'anonymous' }).addTo(map); lineLayer = L.layerGroup().addTo(map); rainLayer = L.layerGroup().addTo(map); map.on('click', e => { const f = picking; if (!f) return; picking = null; pins.addTo(map); fnd?.layer?.addTo(map); f({ lat: e.latlng.lat, lon: e.latlng.lng }); }); pins = L.layerGroup().addTo(map); }
   map.invalidateSize(); const pts = line.map(p => [p[0], p[1]]), sig = [pts.length, pts[0], pts[pts.length >> 1], pts.at(-1)] + '';
   if (sig !== shown) { shown = sig; lineLayer.clearLayers(); rainLayer.clearLayers(); L.polyline(pts, { color: '#222', weight: 5, interactive: false }).addTo(lineLayer); map.fitBounds(pts, { padding: [24, 24] }); }
   if (pins.getLayers().some(l => l.isPopupOpen())) return; pins.clearLayers();
@@ -143,8 +144,8 @@ function sharing(s) {
   const now = C.shares(s); return el('div', { className: 'sharing', role: 'group', 'aria-label': 'What family sees for ' + s.name }, el('div', { className: 'meta', textContent: 'Family sees:' }), el('div', { className: 'row' }, ...Object.entries(SHARES).map(([k, [label, about]]) => btn(label, () => save([{ id: s.id, share: k }], about), '', { ariaPressed: String(k === now) }))),
     s.added && !s.arrived && !s.share ? el('div', { className: 'meta', textContent: 'The town shows once you mark that you’re here.' }) : null);
 }
-function pictures(list, own) {
-  return list.length ? el('div', { className: 'pics' }, ...list.map(p => { const img = el('img', { alt: 'Trip picture, ' + when(p.at), loading: 'lazy' }); if (pics.has(p.id)) img.src = pics.get(p.id); else store.photo(tok, p.id).then(d => { if (d) { pics.set(p.id, d); img.src = d; } else img.alt = 'Picture not loaded yet'; }).catch(() => {});
+function pictures(list, own, from = tok) {
+  return list.length ? el('div', { className: 'pics' }, ...list.map(p => { const img = el('img', { alt: 'Trip picture, ' + when(p.at), loading: 'lazy' }); if (pics.has(p.id)) img.src = pics.get(p.id); else store.photo(from, p.id).then(d => { if (d) { pics.set(p.id, d); img.src = d; } else img.alt = 'Picture not loaded yet'; }).catch(() => {});
     return el('figure', {}, img, own && hider(p, 'Picture'), own && btn('Remove', () => save([{ id: p.id, removed: true }], 'Picture removed.'))); })) : null;
 }
 const notes = (list, own) => list.map(n => el('div', { className: 'note' }, n.text, el('div', { className: 'meta', textContent: when(n.at) }), own && el('div', { className: 'row' }, hider(n, 'Note'), btn('Remove', () => save([{ id: n.id, removed: true }], 'Note removed.')))));
@@ -233,7 +234,8 @@ function draw() {
   const started = stops.some(s => s.planned), planned = own ? (started ? {} : C.plan(stops, trip.depart, trip.mph)) : {}, mk = own ? lastMark() : null, soon = own ? C.likely(stops, trip.mph, mk) : {};
   const at = i => all.filter(x => !x.removed && x.kind === i).sort(byTime), allNotes = at('note'), allPics = at('photo'), last = stops.filter(s => s.arrived).sort((a, b) => a.arrived < b.arrived ? -1 : 1).pop();
   document.title = title; wx = []; times = []; if (fnd && fnd.miles !== trip.miles) endFinder();   // the lists belong to the old road
-  const ways = other?.view ? el('nav', { className: 'row ways', 'aria-label': 'Both ways' }, ...[['there', 'Going there'], ['back', 'Coming back']].map(([d, text]) => d === other.dir ? el('a', { className: 'btn', href: '#t=' + (own && other.edit ? `${other.edit}&v=${other.view}` : other.view), textContent: text }) : el('span', { className: 'btn main', textContent: text, 'aria-current': 'page' }))) : '';
+  const dropped = other?.view && other.dir === 'there', ways = other?.view ? el('nav', { className: 'row ways', 'aria-label': 'Both ways' }, ...(dropped ? [el('span', { className: 'btn main', textContent: 'Coming back', 'aria-current': 'page' }), btn('Going there ▾', () => { const d = $('there'); if (!d) return; d.open = true; d.scrollIntoView({ block: 'start', behavior: 'smooth' }); })]
+    : [el('span', { className: 'btn main', textContent: 'Going there', 'aria-current': 'page' }), el('a', { className: 'btn', href: '#' + address(other), textContent: 'Coming back' })])) : '';
   const seenAt = el('span'); if (last) times.push({ node: seenAt, t: last.arrived, stop: last, extra: '.' }); const nearBy = own ? null : allNotes.filter(n => C.nearNote(n.text) && (!last || n.at > last.arrived)).pop(), near = nearBy ? { town: C.nearNote(nearBy.text), at: nearBy.at } : !own && last && !last.start && !last.end && last.town ? { town: last.town, at: last.arrived } : null, nearAt = el('span'); if (near) times.push({ node: nearAt, t: near.at });
   app.replaceChildren(el('h1', { textContent: title }), ways, near ? el('div', { className: 'box', id: 'latest' }, el('b', { textContent: `Near ${near.town}` }), el('div', {}, nearAt)) : '', near && !nearBy ? '' : el('p', {}, ...(!last ? ['Not started yet.'] : [last.end ? 'Made it. Arrived ' : last.start ? 'On the road since ' : `Last stop: ${own ? last.name : last.name || last.town}, `, seenAt])),
     ...(own ? [progress(stops, last, mk, trip), spare(settings, stops, soon, planned)] : []), ...(cur.stale ? [el('p', { className: 'meta', textContent: 'No signal, so this is the last copy saved on this phone.' })] : []),
@@ -269,9 +271,10 @@ function draw() {
   };
   const parts = [el('h2', { textContent: own ? 'Your stops' : 'The trip so far' }), el('p', { className: 'meta', textContent: own ? 'Times are local to each stop. They count one hour at each stop, and a night where you stay over.' : 'Times are in your phone’s time zone.' }), own ? el('p', { className: 'meta', id: 'wxlater', hidden: true, textContent: 'Forecasts show up about 6 days before you get to each stop.' }) : '', ...stops.map(row)];
   const loose = notes(allNotes.filter(n => !n.stop).reverse(), own); if (loose.length) parts.push(el('h2', { textContent: 'Notes' }), ...loose);
+  if (dropped) parts.push(thereBox(other));
   const gone = own ? all.filter(i => i.removed && (i.kind === 'stop' || i.kind === 'note' || i.kind === 'photo')) : []; if (gone.length) parts.push(el('details', { id: 'gone' }, el('summary', { textContent: `Removed (${gone.length})` }), ...gone.map(i => el('div', { className: 'found' }, el('b', { textContent: i.name || i.text?.slice(0, 80) || 'Picture, ' + when(i.at) }), el('div', { className: 'row' }, btn('Put back', () => save([{ id: i.id, removed: false }], 'It is back.')))))));
   if (own) parts.push(...tools(settings, album, stops, trip));
-  below.replaceChildren(...parts); weather(); if (own) startFinder(); else endFinder();
+  below.replaceChildren(...parts); weather(); if (own) startFinder(); else endFinder(); recapBox(title, other);
 }
 const openMore = new Set();
 const nextStop = (stops, last, mk) => { const m = mk && (!last || mk.at > last.arrived) ? mk.mile : last ? last.mile : 0; return { m, next: stops.find(s => !s.arrived && !s.skipped && s.mile > m + (m ? 1 : 0)) || stops.find(s => s.end && !s.arrived) }; };
@@ -305,6 +308,46 @@ function nextCard(stops, trip, settings, last, mk, soon, planned) {
     btn('Try a different route', () => openTry(stops, trip, settings, last, mk), 'wide', { id: 'tryroute' }), early ? '' : el('div', { className: 'row' }, next && !next.end ? btn('Change this stop', show, 'quiet') : '', dates), early ? '' : el('p', { className: 'meta', textContent: '“Mark where we are” puts this place on your list, so you can add pictures and notes to it. Family sees the nearest town and about where, never the exact spot. It is only sent when you tap.' }));
 }
 const signed = t => { const w = (localStorage['family-trips-who'] || '').trim(); return w ? w + ': ' + t : t; };
+/* ---- the way there, folded under the way back ---- */
+const address = o => o.edit ? `t=${o.edit}&v=${o.view}` : 't=' + o.view, key = o => o.edit || o.view; let way = null;
+function thereBox(other) {
+  const own = !!other.edit, t = key(other); if (way?.t !== t) way = { t, v: null, open: false }; const w = way, head = el('summary'), body = el('div');
+  const get = async () => { try { const v = await store.load(t); if (v && !v.offline) w.v = v; else if (!w.v) w.failed = true; } catch { if (!w.v) w.failed = true; } if (w !== way) return; const a = document.activeElement; if (!(body.contains(a) && a.tagName === 'TEXTAREA')) paint(); };
+  const paint = () => {
+    const v = w.v, all = v ? Object.values(v.items) : [], stops = own ? C.inOrder(all.filter(i => i.kind === 'stop' && !i.skipped)) : all.filter(i => i.kind === 'stop').sort((a, b) => a.order - b.order), mark = marks(stops), of = (s, k) => all.filter(i => i.kind === k && i.stop === s.id && !i.removed).sort(byTime), town = s => s.town || s.name;
+    head.textContent = stops.length ? `Going there: ${town(stops[0])} to ${town(stops.at(-1))}` : 'Going there'; if (!w.open) return body.replaceChildren();
+    body.replaceChildren(...(!v ? [el('p', { textContent: w.failed ? 'This part needs signal the first time. Close it and open it again in a bit.' : 'Loading…' })] : [...stops.map(s => {
+      const real = el('div', { className: 'meta', textContent: s.arrived ? (s.start ? 'Left ' : 'Arrived ') + clock(s.arrived, own ? W.zone(s) : undefined) : 'Not marked' }), spot = el('div'), file = el('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-label': 'Add picture to ' + s.name }), text = el('textarea', { rows: 3, maxLength: 4000, value: drafts.get(s.id) || '', oninput: () => drafts.set(s.id, text.value), 'aria-label': 'Note for ' + s.name });
+      file.onchange = guard(async () => { const f = file.files[0]; if (!f) return; say('Adding your picture…'); const image = await shrink(f), item = { id: C.uid(), kind: 'photo', stop: s.id, at: new Date().toISOString() }; await store.addPhoto(t, item, image); pics.set(item.id, image); await get(); say('Picture added.'); });
+      const write = () => { spot.replaceChildren(text, btn('Save note', guard(async () => { const x = text.value.trim(); if (!x) return text.focus(); await store.put(t, [{ id: C.uid(), kind: 'note', stop: s.id, text: x, at: new Date().toISOString() }]); drafts.delete(s.id); text.blur(); await get(); say('Note saved.'); }))); }; if (own && drafts.get(s.id)) write();
+      return el('div', { className: `stop ${s.arrived ? 'done' : ''}` }, el('div', { className: 'dot', textContent: mark[s.id] }), el('div', {}, el('b', { textContent: own ? s.name : s.name || s.town }), real, own ? el('div', { className: 'row' }, btn('Add picture', () => file.click()), btn('Add note', () => { write(); text.focus(); }), file) : '', spot, ...notes(of(s, 'note')), pictures(of(s, 'photo'), false, t)));
+    }), el('a', { className: 'btn wide', href: '#' + address(other) + '&stay=1', textContent: own ? 'Open the whole way there to change it' : 'See the way there on the map' })]));
+  };
+  const box = el('details', { id: 'there', className: 'box', open: w.open, ontoggle: () => { if (w.open === box.open) return; w.open = box.open; paint(); if (w.open) { w.failed = false; get(); } } }, head, body); paint(); if (!w.v) get(); return box;
+}
+/* ---- trip recap: a video of both ways, made on this phone. It sits outside #below so a redraw can't stop it ---- */
+let movie = null; const noMovie = () => { movie?.stop?.abort(); if (movie?.url) URL.revokeObjectURL(movie.url); movie = null; $('recap').replaceChildren(); };
+function recapBox(title, other) {
+  if (movie) { movie.title = title; movie.other = other; return; } const m = movie = { title, other }, box = el('div', { 'aria-live': 'off' }), mine = tok;
+  const idle = () => { go.disabled = false; go.textContent = m.url ? 'Make the recap again' : 'Trip recap'; };
+  const go = btn('Trip recap', async () => {
+    if (!canRecord()) return box.replaceChildren(el('p', { textContent: 'This browser can’t make videos. Try an up-to-date Chrome or Safari.' })); if (m.url) { URL.revokeObjectURL(m.url); m.url = ''; }
+    const stop = m.stop = new AbortController(), canvas = el('canvas', { className: 'movie', 'aria-label': 'Your recap while it is being made' }), step = el('p', { role: 'status', textContent: 'Getting your trip…' }); go.disabled = true; go.textContent = 'Making your recap…';
+    box.replaceChildren(step, el('p', { className: 'meta', textContent: 'Keep this page open until it is done. If you leave, it waits for you.' }), canvas, btn('Stop', () => { stop.abort(); box.replaceChildren(); idle(); }, 'wide')); box.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    try {
+      // only what family may see goes in, so the video is safe to send to anyone with the view-only link
+      const one = (v, t, name) => ({ name, v: v.role === 'edit' ? C.forView(v) : v, miles: v.trip.miles, mileOf: id => v.items[id]?.mile ?? null, photo: async id => pics.get(id) || store.photo(t, id) }), o = m.other?.view ? m.other : null, ov = o && await store.load(key(o)).catch(() => null), here = o?.dir === 'there' ? 'Coming back' : 'Going there', legs = [one(cur, mine, here)];
+      if (ov && !ov.offline) legs[o.dir === 'there' ? 'unshift' : 'push'](one(ov, key(o), o.dir === 'there' ? 'Going there' : 'Coming back')); else if (o) say('The other way could not load, so this recap has one way only.', true); if (stop.signal.aborted) return;
+      const first = legs[0].v.trip.title; if (!legs.some(l => Object.values(l.v.items).some(i => i.kind === 'stop' && i.arrived))) { box.replaceChildren(el('p', { textContent: 'Nothing to show yet. Mark a stop first, then make the recap.' })); return idle(); }
+      const r = await record({ title: first, legs, canvas, tiles: cfg.tiles, credit: cfg.credit, signal: stop.signal, onstep: t => { if (step.textContent !== t) step.textContent = t; } }); if (!r || movie !== m) return;
+      const file = new File([r.blob], (first.replace(/[^\w ]+/g, '').trim() || 'Trip') + ' recap.' + (r.type === 'video/mp4' ? 'mp4' : 'webm'), { type: r.type }); m.url = URL.createObjectURL(r.blob); const able = (() => { try { return navigator.canShare?.({ files: [file] }); } catch { return false; } })();
+      box.replaceChildren(el('video', { src: m.url, controls: true, playsInline: true, className: 'movie' }), el('a', { className: 'btn main wide', href: m.url, download: file.name, textContent: 'Save the video' }), able ? btn('Share the video', guard(async () => { try { await navigator.share({ files: [file], title: first }); } catch (e) { if (e.name !== 'AbortError') throw Error('That did not share. Save the video, then send it from your phone.'); } }), 'wide') : '',
+        el('p', { className: 'meta', textContent: [`It shows only what family can see.`, r.left && `Your trip has a lot of pictures, so ${r.left} were left out.`, r.missing && `${r.missing} ${r.missing === 1 ? 'picture' : 'pictures'} did not load.`, 'Save it now, because it goes away when you close this page.'].filter(Boolean).join(' ') })); say('Your recap is ready.');
+    } catch { if (!stop.signal.aborted) box.replaceChildren(el('p', { textContent: 'The video did not finish. Check your signal and try again.' })); }
+    idle();
+  }, 'main wide', { id: 'makerecap' });
+  $('recap').replaceChildren(el('h2', { textContent: 'Trip recap' }), el('p', { className: 'meta', textContent: 'Makes a video from your map, stops, notes and pictures. Videos in your album are not in it.' }), go, box);
+}
 /* ---- "Where is this?": after a mark, tap the place they are at instead of typing it ---- */
 let naming = ''; const around = new Map(), unnamed = n => /^(Near |Stop near |On the road, mile |Our stop$)/.test(n);
 function whereBox(s) {
@@ -385,7 +428,7 @@ function leaving(s, spot, there) {
 /** Plan the way back for a trip that is already made. */
 function wayBack(stops, trip, settings) {
   if (!viewTok) return say('Open your full edit link first, so both ways can be joined.', true); const mine = { edit: tok, view: viewTok }, start = stops[0], end = stops.at(-1), nights = stops.filter(s => s.night).length, hours = trip.miles / trip.mph, soon = C.likely(stops, trip.mph, lastMark()), arrive = end.arrived || soon[end.id] || end.planned || C.plan(stops, trip.depart, trip.mph)[end.id];
-  endFinder(); $('below').replaceChildren(); tok = ''; cur = null; turn++;
+  endFinder(); noMovie(); $('below').replaceChildren(); tok = ''; cur = null; turn++;
   const once = saver(), keep = s => ({ name: s.name, town: s.town, lat: s.lat, lon: s.lon, ...hushed(s) }); interview($('app'), tools4({ create: async S => { const back = await once(S.back, S.title, S); await join(mine, back); return back; }, done: (S, back) => { flash = 'The way back is ready. Your same links open both ways.'; location.hash = `t=${back.edit}&v=${back.view}`; } }),
     { there: { start: keep(start), end: keep(end), stops: stops.slice(1, -1).filter(s => !s.pass), sights: [], road: null, end2: arrive, by: settings.arriveBy || null, want: { every: cfg.driveHours, perDay: nights ? Math.min(12, Math.ceil(hours / (nights + 1))) : 0 } }, back: null, title: (settings.title || trip.title) + ', coming back', note: '', album: settings.album || '', albumShared: !!settings.albumShared });
 }
@@ -394,25 +437,28 @@ function tools(settings, album, stops, trip) {
   const who = el('input', { type: 'text', id: 'who', maxLength: 40, value: localStorage['family-trips-who'] || '', oninput: () => localStorage['family-trips-who'] = who.value.trim() }), saved = cur.items.answers || {};
   const post = async text => { const i = { id: C.uid(), kind: 'note', text: signed(text), at: new Date().toISOString() }; await store.put(tok, [i]); await refresh(); };
   const general = el('textarea', { id: 'gnote', rows: 3, maxLength: 4000, value: drafts.get('trip') || '', oninput: () => drafts.set('trip', general.value) }), link = el('input', { id: 'album', type: 'text', inputMode: 'url', placeholder: 'https://', value: settings.album || '' }), shared = el('input', { type: 'checkbox', id: 'albumshare', checked: !!settings.albumShared });
-  const address = t => location.href.split('#')[0] + '#t=' + t;
+  const link4 = t => location.href.split('#')[0] + '#t=' + t;
   return [
     el('h2', { textContent: 'Add to the trip' }), driveLink(settings.folder) ? out(driveLink(settings.folder), 'Add photos and videos in Google Drive', 'btn wide') : '', el('label', { for: 'who', textContent: 'Your name on notes (optional)' }), who,
     el('label', { for: 'gnote', textContent: 'A note about the whole trip' }), general, btn('Save trip note', () => { const v = general.value.trim(); if (!v) return general.focus(); guard(async () => { drafts.delete('trip'); try { await post(v); } catch (e) { drafts.set('trip', v); throw e; } say('Note saved.'); })(); }, 'wide'),
     ...(settings.other ? [] : [el('h2', { textContent: 'The way back' }), btn('Plan the way back', () => wayBack(stops, trip, settings), 'main wide')]),
-    el('h2', { textContent: 'Share' }), ...(store.shared ? [btn('Share the view-only link', share(address(viewTok), 'View-only'), 'main wide', { disabled: !viewTok }), el('p', { className: 'meta', textContent: viewTok ? 'Family can look but not change anything. You choose what they see at each stop: nothing, the town, or the exact spot. They never see your planned times. Notes and pictures show unless you hide them.' : 'Open the full edit link to get the view-only link.' }), btn('Share the edit link', share(address(tok + '&v=' + viewTok), 'Edit'), 'wide'), el('p', { className: 'meta', textContent: 'Only for someone on the trip. Anyone with it can change the trip.' })]
+    el('h2', { textContent: 'Share' }), ...(store.shared ? [btn('Share the view-only link', share(link4(viewTok), 'View-only'), 'main wide', { disabled: !viewTok }), el('p', { className: 'meta', textContent: viewTok ? 'Family can look but not change anything. You choose what they see at each stop: nothing, the town, or the exact spot. They never see your planned times. Notes and pictures show unless you hide them.' : 'Open the full edit link to get the view-only link.' }), btn('Share the edit link', share(link4(tok + '&v=' + viewTok), 'Edit'), 'wide'), el('p', { className: 'meta', textContent: 'Only for someone on the trip. Anyone with it can change the trip.' })]
       : [el('p', { textContent: 'This trip is saved on this phone only, so its links will not open on other phones yet. Clearing this browser’s data erases it.' }), el('a', { className: 'btn wide', href: '#t=' + viewTok, id: 'preview', textContent: 'See what family would see' })]),
     el('details', {}, el('summary', { textContent: 'Photo album link' }), el('label', { for: 'album', textContent: 'Shared album link' }), link, el('label', { className: 'check' }, shared, 'Show this album to people with the view-only link'), btn('Save album', guard(async () => { const v = C.albumLink(link.value); if (v === null) throw Error('That album link does not look right. It should start with https://'); await save([{ id: 'settings', kind: 'settings', album: v, albumShared: shared.checked }], 'Album saved.'); }), 'wide')),
     el('details', { id: 'nexttime' }, el('summary', { textContent: 'For next time' }), el('p', { className: 'meta', textContent: 'Only people with the edit link see these.' }), ...Object.entries(QUESTIONS).flatMap(([k, q]) => { const a = el('textarea', { id: 'q-' + k, rows: 2, maxLength: 1200, value: drafts.get('q-' + k) ?? saved[k] ?? '', oninput: () => drafts.set('q-' + k, a.value), onchange: guard(async () => { const v = a.value.trim(); await store.put(tok, [{ id: 'answers', kind: 'settings', [k]: v }]); drafts.delete('q-' + k); (cur.items.answers ||= {})[k] = v; say('Saved.'); }) }); return [el('label', { for: 'q-' + k, textContent: q }), a]; })),
     el('p', {}, el('a', { href: '#', textContent: 'Start another trip' }))];
 }
-let sig = '', turn = 0, flash = '';
+let sig = '', turn = 0, flash = '', stay = false;
+/** Once they have arrived, the same link opens on the way back. The way there is folded under it. */
+async function onBack(v) { const o = v.role === 'edit' ? v.items.settings?.other : v.trip.other; if (stay || o?.dir !== 'back' || !o.view || !Object.values(v.items).some(i => i.kind === 'stop' && i.end && i.arrived && !i.removed)) return ''; const b = await store.load(key(o)).catch(() => null); return b && !b.offline ? '#' + address(o) : ''; }
 async function refresh(quiet) {
   const mine = ++turn, v = await store.load(tok); if (mine !== turn) return;
-  if (!v || v.offline) { if (!quiet || !cur) { $('mapbox').hidden = true; $('below').replaceChildren(); $('app').replaceChildren(el('h1', { textContent: v ? 'No signal' : 'Trip not found' }), el('p', { textContent: v ? 'This trip is not saved on this phone yet. Open it again when you have signal.' : store.shared ? 'Check that you have the whole link.' : 'This trip was saved on a different phone or browser.' }), el('a', { href: '#', textContent: 'Plan a new trip' })); } return; }
+  if (!v || v.offline) { if (!quiet || !cur) { noMovie(); $('mapbox').hidden = true; $('below').replaceChildren(); $('app').replaceChildren(el('h1', { textContent: v ? 'No signal' : 'Trip not found' }), el('p', { textContent: v ? 'This trip is not saved on this phone yet. Open it again when you have signal.' : store.shared ? 'Check that you have the whole link.' : 'This trip was saved on a different phone or browser.' }), el('a', { href: '#', textContent: 'Plan a new trip' })); } return; }
+  if (!cur) { const to = await onBack(v); if (mine !== turn) return; if (to) return location.replace(to); }
   if (v.role === 'edit' && v.items.settings?.depart) v.trip = { ...v.trip, depart: v.items.settings.depart }; if (v.view && !viewTok) viewTok = v.view; const s = JSON.stringify(v); if (quiet && (s === sig || document.querySelector('.form:not([hidden])') || document.querySelector('main').contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) return; sig = s; cur = v; draw();
 }
 async function route() {
-  const q = new URLSearchParams(location.hash.slice(1)); tok = q.get('t') || ''; viewTok = q.get('v') || ''; cur = null; wx = []; trial?.close(); endFinder(); sig = ''; shown = ''; turn++; say(flash); flash = ''; $('below').replaceChildren(); scrollTo(0, 0);
+  const q = new URLSearchParams(location.hash.slice(1)); tok = q.get('t') || ''; viewTok = q.get('v') || ''; stay = q.has('stay'); cur = null; noMovie(); way = null; wx = []; trial?.close(); endFinder(); sig = ''; shown = ''; turn++; say(flash); flash = ''; $('below').replaceChildren(); scrollTo(0, 0);
   try { await (tok ? refresh() : home()); } catch { $('app').replaceChildren(el('h1', { textContent: 'This browser is not letting the page save' }), el('p', { textContent: 'Private browsing can cause this. Try a regular window.' })); }
 }
 addEventListener('hashchange', route);
