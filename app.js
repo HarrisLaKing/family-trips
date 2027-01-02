@@ -6,7 +6,7 @@ import * as W from './weather.js';
 import * as F from './finder.js';
 import { interview, speed, hushed, draft as talked, stopAt } from './interview.js';
 import { tryout } from './tryout.js';
-import { record, canRecord } from './recap.js';
+import { record, canRecord, guess } from './recap.js';
 
 const $ = i => document.getElementById(i);
 const el = (t, p = {}, ...k) => { const n = document.createElement(t); for (const [a, v] of Object.entries(p)) a.includes('-') || a === 'for' ? n.setAttribute(a, v) : n[a] = v; n.append(...k.filter(x => x != null && x !== false)); return n; };
@@ -328,7 +328,7 @@ function thereBox(other) {
 /* ---- trip recap: a video of both ways, made on this phone. It sits outside #below so a redraw can't stop it ---- */
 let movie = null; const noMovie = () => { movie?.stop?.abort(); if (movie?.url) URL.revokeObjectURL(movie.url); movie = null; $('recap').replaceChildren(); };
 function recapBox(title, other) {
-  if (movie) { movie.title = title; movie.other = other; return; } const m = movie = { title, other }, box = el('div', { 'aria-live': 'off' }), mine = tok;
+  if (movie) { movie.title = title; movie.other = other; return; } const m = movie = { title, other, clips: [] }, own = cur.role === 'edit', box = el('div', { 'aria-live': 'off' }), mine = tok;
   const idle = () => { go.disabled = false; go.textContent = m.url ? 'Make the recap again' : 'Trip recap'; };
   const go = btn('Trip recap', async () => {
     if (!canRecord()) return box.replaceChildren(el('p', { textContent: 'This browser can’t make videos. Try an up-to-date Chrome or Safari.' })); if (m.url) { URL.revokeObjectURL(m.url); m.url = ''; }
@@ -339,14 +339,18 @@ function recapBox(title, other) {
       const one = (v, t, name) => ({ name, v: v.role === 'edit' ? C.forView(v) : v, miles: v.trip.miles, mileOf: id => v.items[id]?.mile ?? null, photo: async id => pics.get(id) || store.photo(t, id) }), o = m.other?.view ? m.other : null, ov = o && await store.load(key(o)).catch(() => null), here = o?.dir === 'there' ? 'Coming back' : 'Going there', legs = [one(cur, mine, here)];
       if (ov && !ov.offline) legs[o.dir === 'there' ? 'unshift' : 'push'](one(ov, key(o), o.dir === 'there' ? 'Going there' : 'Coming back')); else if (o) say('The other way could not load, so this recap has one way only.', true); if (stop.signal.aborted) return;
       const first = legs[0].v.trip.title; if (!legs.some(l => Object.values(l.v.items).some(i => i.kind === 'stop' && i.arrived))) { box.replaceChildren(el('p', { textContent: 'Nothing to show yet. Mark a stop first, then make the recap.' })); return idle(); }
-      const r = await record({ title: first, legs, canvas, tiles: cfg.tiles, credit: cfg.credit, signal: stop.signal, onstep: t => { if (step.textContent !== t) step.textContent = t; } }); if (!r || movie !== m) return;
+      const r = await record({ title: first, legs, clips: m.clips.map(c => ({ file: c.file, stop: c.pick.value })), canvas, weather: cfg.past, signal: stop.signal, onstep: t => { if (step.textContent !== t) step.textContent = t; } }); if (!r || movie !== m) return;
       const file = new File([r.blob], (first.replace(/[^\w ]+/g, '').trim() || 'Trip') + ' recap.' + (r.type === 'video/mp4' ? 'mp4' : 'webm'), { type: r.type }); m.url = URL.createObjectURL(r.blob); const able = (() => { try { return navigator.canShare?.({ files: [file] }); } catch { return false; } })();
       box.replaceChildren(el('video', { src: m.url, controls: true, playsInline: true, className: 'movie' }), el('a', { className: 'btn main wide', href: m.url, download: file.name, textContent: 'Save the video' }), able ? btn('Share the video', guard(async () => { try { await navigator.share({ files: [file], title: first }); } catch (e) { if (e.name !== 'AbortError') throw Error('That did not share. Save the video, then send it from your phone.'); } }), 'wide') : '',
-        el('p', { className: 'meta', textContent: [`It shows only what family can see.`, r.left && `Your trip has a lot of pictures, so ${r.left} were left out.`, r.missing && `${r.missing} ${r.missing === 1 ? 'picture' : 'pictures'} did not load.`, 'Save it now, because it goes away when you close this page.'].filter(Boolean).join(' ') })); say('Your recap is ready.');
+        el('p', { className: 'meta', textContent: [m.clips.length ? 'It shows what family can see, plus the videos you added.' : 'It shows only what family can see.', r.left && `Your trip has a lot of pictures, so ${r.left} were left out.`, r.missing && `${r.missing} ${r.missing === 1 ? 'picture' : 'pictures'} did not load.`, r.lost && `${r.lost} ${r.lost === 1 ? 'video' : 'videos'} would not open on this phone.`, !r.sky && 'The weather did not load, so it is not in there.', 'Save it now, because it goes away when you close this page.'].filter(Boolean).join(' ') })); say('Your recap is ready.');
     } catch { if (!stop.signal.aborted) box.replaceChildren(el('p', { textContent: 'The video did not finish. Check your signal and try again.' })); }
     idle();
   }, 'main wide', { id: 'makerecap' });
-  $('recap').replaceChildren(el('h2', { textContent: 'Trip recap' }), el('p', { className: 'meta', textContent: 'Makes a video from your map, stops, notes and pictures. Videos in your album are not in it.' }), go, box);
+  // videos are picked from the phone, used here, and never uploaded
+  const chosen = el('div'), file = el('input', { type: 'file', accept: 'video/*', multiple: true, hidden: true, 'aria-label': 'Add videos to the recap' }), rows = () => chosen.replaceChildren(...m.clips.map(c => el('div', { className: 'found' }, el('b', { textContent: c.file.name }), el('label', {}, 'Show it at ', c.pick), btn('Take out', () => { m.clips = m.clips.filter(x => x !== c); rows(); }))));
+  file.onchange = guard(async () => { const picked = [...file.files]; file.value = ''; if (!picked.length) return; const o = m.other?.view ? m.other : null, ov = o && await store.load(key(o)).catch(() => null), of = v => v && !v.offline ? Object.values(C.forView(v).items).filter(i => i.kind === 'stop' && i.arrived).map(s => ({ ...s, label: v.items[s.id].name || s.town })) : [], stops = [...of(ov), ...of(cur)].sort((a, b) => a.arrived < b.arrived ? -1 : 1); if (movie !== m) return; if (!stops.length) throw Error('Mark a stop first, then add videos.');
+    for (const f of picked) { const pick = el('select', { 'aria-label': 'Stop for ' + f.name }, ...stops.map(s => el('option', { value: s.id, textContent: s.label }))); pick.value = guess(stops, f.lastModified); m.clips.push({ file: f, pick }); } rows(); });
+  $('recap').replaceChildren(el('h2', { textContent: 'Trip recap' }), el('p', { className: 'meta', textContent: 'Makes a video of your trip on a map, with your stops, miles, weather, pictures and notes. It has no sound.' }), own ? btn('Add videos from this phone', () => file.click(), 'wide') : '', own ? el('p', { className: 'meta', textContent: 'Optional. We guess the stop from when each one was filmed, so check it. The first 6 seconds of each are used.' }) : '', own ? file : '', chosen, go, box);
 }
 /* ---- "Where is this?": after a mark, tap the place they are at instead of typing it ---- */
 let naming = ''; const around = new Map(), unnamed = n => /^(Near |Stop near |On the road, mile |Our stop$)/.test(n);

@@ -6,6 +6,7 @@ export default {
   search: 'https://photon.komoot.io',     // place suggestions
   router: 'https://router.project-osrm.org/route/v1/driving/',
   weather: 'https://api.weather.gov',      // forecasts, U.S. only. Free, from the National Weather Service
+  past: ['https://api.open-meteo.com/v1/forecast', 'https://archive-api.open-meteo.com/v1/archive'],   // weather that already happened, for the recap. Free for non-commercial use, and must be credited
   tiles: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   credit: '© OpenStreetMap contributors',
   driveHours: 4                           // suggest a stop about this often

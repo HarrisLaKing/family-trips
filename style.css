@@ -17,4 +17,4 @@ button,.btn{font:700 17px/1.2 system-ui,Arial,sans-serif;min-height:52px;border-
 @media (max-width:300px){.grid{grid-template-columns:1fr}}
 
 body.trying #app,body.trying #find,body.trying #below,body.trying #recap{display:none}.grab{width:44px;height:44px;display:flex;align-items:center;justify-content:center;touch-action:none}.spot{justify-content:space-between;gap:10px;text-align:left}.spot small{font-weight:400;font-size:15px;flex:none}.pin.pull{width:28px;height:28px;border:2px solid #6a3fc4;color:#6a3fc4}
-#there>summary{font-size:19px}.movie{display:block;width:100%;max-width:360px;margin:10px auto;border-radius:8px;background:#111}
+#there>summary{font-size:19px}select{font:17px/1.4 system-ui,Arial,sans-serif;width:100%;min-height:50px;padding:10px;border:1px solid #666;border-radius:8px;background:#fff;color:#1b1b1b}.movie{display:block;width:100%;max-width:360px;margin:10px auto;border-radius:8px;background:#111}
