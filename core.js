@@ -82,7 +82,7 @@ export function forView(rec) {
   const seen = new Set(stops.map(s => s.id)), out = {};
   stops.forEach((s, n) => out[s.id] = { id: s.id, kind: 'stop', order: n, town: s.town || 'A stop', ...(s.share === 'exact' && { name: s.name }), lat: round(s.lat, s.share === 'exact'), lon: round(s.lon, s.share === 'exact'), ...(s.start && { start: true }), ...(s.end && { end: true }), ...(s.arrived && { arrived: s.arrived }) });
   for (const i of items) if ((i.kind === 'note' || i.kind === 'photo') && !i.removed && !i.hide && (!i.stop || seen.has(i.stop)))
-    out[i.id] = { id: i.id, kind: i.kind, at: i.at, ...(i.stop && { stop: i.stop }), ...(i.text && { text: i.text }) };
+    out[i.id] = { id: i.id, kind: i.kind, at: i.at, ...(i.stop && { stop: i.stop }), ...(i.text && { text: i.text }), ...(i.clip && { clip: true }), ...(i.secs && { secs: i.secs }) };
   return { role: 'view', trip: { title: settings.title || rec.trip.title, routePublic: rec.trip.routePublic, album: settings.albumShared ? settings.album || '' : '', ...(settings.other?.view && { other: { view: settings.other.view, dir: settings.other.dir } }) }, items: out };
 }
 export const publicRoute = route => { const out = []; for (const p of route) { const q = [+p[0].toFixed(2), +p[1].toFixed(2)]; if (!out.length || out.at(-1)[0] !== q[0] || out.at(-1)[1] !== q[1]) out.push(q); } return out; };

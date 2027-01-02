@@ -15,23 +15,21 @@ export function leg({ name, v, miles, mileOf = () => null }) {
   });
   return { name, road, stops, miles: at, done: stops.some(s => s.end) };
 }
-/** What the video shows, in order, and for how long. clips: { stop id: [{ id, s }] }, videos picked on this phone. Long trips get shorter looks at each picture, and past a point only some of them. */
-export function scenes(title, legs, clips = {}) {
+/** What the video shows, in order, and for how long. Long trips get shorter looks at each picture, and past a point only some of them. */
+export function scenes(title, legs) {
   const whole = legs.length > 0 && legs.every(l => l.done); legs = legs.filter(l => l.stops.length); const all = legs.flatMap(l => l.stops.flatMap(s => s.pics)), keep = new Set(all.length > MOST ? Array.from({ length: MOST }, (_, i) => all[Math.floor(i * all.length / MOST)].id) : all.map(p => p.id)), out = [{ k: 'title', title, s: 3.5 }]; let before = 0;
   legs.forEach((l, n) => { let from = 0; if (n) out.push({ k: 'leg', leg: n, title: l.name, mile: 0, sum: before, s: 2.4 });
     for (const s of l.stops) {
-      const sum = Math.round(before + s.mile), was = Math.round(before + from), base = { leg: n, stop: s, mile: s.mile, sum }, shows = [...s.pics.filter(p => keep.has(p.id)).map(p => ({ k: 'pic', id: p.id, s: 2.5 })), ...(clips[s.id] || []).map(c => ({ k: 'clip', id: c.id, s: Math.min(CLIP, c.s) })), ...s.notes.slice(0, 3).map(x => ({ k: 'note', text: x.text, s: Math.min(4.5, 2 + x.text.length / 60) }))];
+      const sum = Math.round(before + s.mile), was = Math.round(before + from), base = { leg: n, stop: s, mile: s.mile, sum }, shows = [...s.pics.filter(p => keep.has(p.id)).map(p => p.clip ? { k: 'clip', id: p.id, s: Math.max(1, Math.min(CLIP, p.secs || CLIP)) } : { k: 'pic', id: p.id, s: 2.5 }), ...s.notes.slice(0, 3).map(x => ({ k: 'note', text: x.text, s: Math.min(4.5, 2 + x.text.length / 60) }))];
       if (sum > was) out.push({ ...base, k: 'go', from, sum: was, s: 1.5 + Math.min(1.2, (s.mile - from) / 250) }, { ...base, k: 'miles', add: sum - was, was, s: 1.5 });
       if (shows.length) out.push({ ...base, k: 'in', s: 1.3 }, ...shows.map((x, i) => ({ ...base, ...x, tilt: i % 2 ? 1 : -1 })), { ...base, k: 'out', s: .8 }); else out.push({ ...base, k: 'name', s: 1.9 }); from = s.mile;
     } before += l.miles; });
-  out.push({ k: 'end', s: 5, miles: before, stops: legs.reduce((a, l) => a + l.stops.filter(s => !s.start && !s.end).length, 0), pics: all.length, done: whole, leg: legs.length - 1, mile: legs.at(-1)?.miles || 0, sum: Math.round(before) });
+  out.push({ k: 'end', s: 5, miles: before, stops: legs.reduce((a, l) => a + l.stops.filter(s => !s.start && !s.end).length, 0), pics: all.filter(p => !p.clip).length, films: all.filter(p => p.clip).length, done: whole, leg: legs.length - 1, mile: legs.at(-1)?.miles || 0, sum: Math.round(before) });
   const slow = out.filter(x => x.k === 'pic' || x.k === 'note'), sum = a => a.reduce((t, x) => t + x.s, 0), k = Math.max(.55, Math.min(1, (LIMIT - sum(out) + sum(slow)) / (sum(slow) || 1))); slow.forEach(x => { x.s *= k; });
   return { list: out, total: clock(out), left: all.length - keep.size };
 }
 /** Give each scene its start, and return the whole length. */
 const clock = list => { let t = 0; for (const x of list) { x.at = t; t += x.s; } return t; };
-/** The stop a video most likely belongs to: the last one reached before it was filmed. */
-export const guess = (stops, t) => (stops.filter(s => +new Date(s.arrived) <= t + 18e5).pop() || stops[0])?.id;
 /* ---- weather at each stop for the hour they were there, from Open-Meteo. Asked by town, to about 7 miles ---- */
 const SKY = c => c <= 1 ? ['Clear', 'sun'] : c === 2 ? ['Partly cloudy', 'part'] : c === 3 ? ['Cloudy', 'cloud'] : c <= 48 ? ['Foggy', 'cloud'] : c >= 95 ? ['Thunderstorms', 'storm'] : c >= 71 && c <= 77 || c === 85 || c === 86 ? ['Snow', 'snow'] : c === 56 || c === 57 || c === 66 || c === 67 ? ['Icy rain', 'snow'] : ['Rain', 'rain'];
 export async function pastWeather(all, url, signal) {
@@ -92,7 +90,7 @@ function painter(g, legs, list, media, sky) {
     const part = soft(t / x.s), i = list.indexOf(x), prev = list[i - 1], next = list[i + 1], spot = x.stop && flat(...C.at(legs[x.leg].road, x.mile)), first = prev?.k === 'title'; g.globalAlpha = 1;
     if (x.k === 'title') { g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.save(); g.translate(W / 2, 600); const z = .92 + .08 * ease(part); g.scale(z, z); g.globalAlpha = Math.min(soft(t / .9), soft((x.s - t) / .5)); words(x.title, 0, 0, 84, { w: 900, align: 'center', most: 4, width: 620 }); g.restore(); return; }
     if (x.k === 'leg') { map(x.leg, 0, null, 0); total(x.sum); g.fillStyle = '#000'; g.globalAlpha = .8 * Math.min(soft(t / .4), soft((x.s - t) / .4)); g.fillRect(0, 0, W, H); words(x.title, W / 2, 620, 72, { w: 900, align: 'center' }); g.globalAlpha = 1; return; }
-    if (x.k === 'end') { map(x.leg, x.mile, null, 0); const a = soft((t - .5) / .9); g.globalAlpha = a; g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; let y = words(x.done ? 'The end' : 'Our trip so far', W / 2, 480, 76, { w: 900, align: 'center', a }) + 24; for (const l of [x.miles >= 1 && `${Math.round(x.miles).toLocaleString()} miles`, x.stops && `${x.stops} ${x.stops === 1 ? 'stop' : 'stops'}`, x.pics && `${x.pics} ${x.pics === 1 ? 'picture' : 'pictures'}`].filter(Boolean)) y = words(l, W / 2, y + 16, 44, { w: 400, align: 'center', a }); words('Road from OpenStreetMap. ' + (sky.size ? 'Weather from Open-Meteo.com.' : ''), W / 2, 1230, 22, { w: 400, color: '#9aa3ab', align: 'center', a }); return; }
+    if (x.k === 'end') { map(x.leg, x.mile, null, 0); const a = soft((t - .5) / .9); g.globalAlpha = a; g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; let y = words(x.done ? 'The end' : 'Our trip so far', W / 2, 480, 76, { w: 900, align: 'center', a }) + 24; for (const l of [x.miles >= 1 && `${Math.round(x.miles).toLocaleString()} miles`, x.stops && `${x.stops} ${x.stops === 1 ? 'stop' : 'stops'}`, x.pics && `${x.pics} ${x.pics === 1 ? 'picture' : 'pictures'}`, x.films && `${x.films} ${x.films === 1 ? 'video' : 'videos'}`].filter(Boolean)) y = words(l, W / 2, y + 16, 44, { w: 400, align: 'center', a }); words('Road from OpenStreetMap. ' + (sky.size ? 'Weather from Open-Meteo.com.' : ''), W / 2, 1230, 22, { w: 400, color: '#9aa3ab', align: 'center', a }); return; }
     if (x.k === 'go') { map(x.leg, x.from + (x.mile - x.from) * ease(part), null, 0); total(x.sum); return; }
     if (x.k === 'miles') {   // the miles for this stretch show up big, then fly up into the total
       map(x.leg, x.mile, null, 0, part); const f = ease(soft((t - .8) / .7)), n = (a, b) => a + (b - a) * f, big = pop(t / .35); total(f < 1 ? x.was : x.sum); if (f < 1) { g.save(); g.translate(n(W / 2, W - 110), n(960, 70)); g.scale(big * n(1, .4), big * n(1, .4)); words(`+${x.add.toLocaleString()} ${x.add === 1 ? 'mile' : 'miles'}`, 0, 0, 96, { w: 900, align: 'center', most: 1, width: 1000, a: 1 - .5 * f }); g.restore(); } return;
@@ -104,16 +102,15 @@ function painter(g, legs, list, media, sky) {
     if (first && t < .6) { g.globalAlpha = 1 - t / .6; g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
   };
 }
-/** A video picked on this phone, ready to play without sound inside the recap. */
+/** A video from a stop, ready to play without sound inside the recap. */
 const clipOf = file => new Promise((ok, no) => { const v = document.createElement('video'), url = URL.createObjectURL(file), fail = () => { v.remove(); URL.revokeObjectURL(url); no(Error('no video')); }, t = setTimeout(fail, 15000); v.muted = v.playsInline = true; v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.preload = 'auto'; v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none'; v.done = () => { v.pause(); v.remove(); URL.revokeObjectURL(url); }; v.onloadeddata = () => { clearTimeout(t); v.videoWidth ? ok(v) : fail(); }; v.onerror = () => { clearTimeout(t); fail(); }; v.src = url; document.body.append(v); v.load(); });
-/** Make the video. legs: [{ name, v, miles, mileOf, photo }]. clips: [{ file, stop }]. Resolves to { blob, type, left, missing, lost, sky }, or null when stopped. */
-export async function record({ title, legs: raw, clips = [], canvas, weather, onstep, signal }) {
-  const both = raw.map(leg), legs = both.filter(l => l.stops.length), g = canvas.getContext('2d'), media = new Map(), files = new Map(), byStop = {}; canvas.width = W; canvas.height = H; let missing = 0, lost = 0, got = 0; g.fillRect(0, 0, W, H);
+/** Make the video. legs: [{ name, v, miles, mileOf, photo, film }]. Resolves to { blob, type, left, missing, lost, sky }, or null when stopped. */
+export async function record({ title, legs: raw, canvas, weather, onstep, signal }) {
+  const both = raw.map(leg), legs = both.filter(l => l.stops.length), g = canvas.getContext('2d'), media = new Map(), files = new Map(); canvas.width = W; canvas.height = H; let missing = 0, lost = 0, got = 0; g.fillRect(0, 0, W, H);
   const drop = () => { for (const id of files.keys()) { media.get(id)?.done(); media.delete(id); } }; onstep('Getting your map, weather and pictures…');
   const sky = await pastWeather(legs.flatMap(l => l.stops), weather, signal).catch(() => new Map());
-  for (const [i, c] of clips.entries()) { if (signal.aborted) break; try { const v = await clipOf(c.file), id = 'clip' + i; v.done(); files.set(id, c.file); (byStop[c.stop] ||= []).push({ id, s: Number.isFinite(v.duration) ? Math.max(.5, v.duration) : CLIP }); } catch { lost++; } }
-  const plan = scenes(title, both, byStop), data = new Map(), ids = plan.list.filter(x => x.k === 'pic'), photo = id => raw.find(l => l.v.items[id]).photo(id), todo = [...ids];
-  await Promise.all([1, 2, 3, 4].map(async () => { while (todo.length && !signal.aborted) { const x = todo.shift(), d = await photo(x.id).catch(() => null); if (d) data.set(x.id, d); else missing++; onstep(`Getting your pictures, ${++got} of ${ids.length}…`); } })); if (signal.aborted) { drop(); return null; }
+  const plan = scenes(title, both), data = new Map(), ids = plan.list.filter(x => x.k === 'pic' || x.k === 'clip'), from = id => raw.find(l => l.v.items[id]), todo = [...ids];
+  await Promise.all([1, 2, 3, 4].map(async () => { while (todo.length && !signal.aborted) { const x = todo.shift(); if (x.k === 'clip') { const f = await from(x.id).film(x.id).catch(() => null); if (f?.size) { files.set(x.id, f); onstep(`Getting your pictures, ${++got} of ${ids.length}…`); continue; } lost++; x.k = 'pic'; x.s = 2.5; } const d = await from(x.id).photo(x.id).catch(() => null); if (d) data.set(x.id, d); else missing++; onstep(`Getting your pictures, ${++got} of ${ids.length}…`); } })); if (signal.aborted) { drop(); return null; }
   // a picture that did not load leaves no blank in the video
   const list = plan.list.filter(x => x.k !== 'pic' || data.has(x.id)), total = clock(list), paint = painter(g, legs, list, media, sky), pics = list.filter(x => x.k === 'pic' || x.k === 'clip'); let closed = false;   // only a few pictures and videos are open at once, so the phone does not run out of room
   const near = async now => { for (const x of pics) { if (x.at + x.s < now - 2) { media.get(x.id)?.done?.(); media.delete(x.id); } else if (x.at < now + 8 && !media.has(x.id)) { media.set(x.id, null); await (x.k === 'clip' ? clipOf(files.get(x.id)) : image(data.get(x.id))).then(i => closed ? i.done?.() : media.set(x.id, i), () => {}); } } };

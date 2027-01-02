@@ -31,7 +31,7 @@ A trip can also carry its own must-see places, stop details, phone numbers and D
 Forecasts and warnings come from the U.S. National Weather Service (free, U.S. only, about 6 days ahead), asked about each stop rounded to two decimals. The edit link shows weather for when they should arrive. The view-only link shows weather now, so it gives no planned times away. It covers the stops, not the road between them.
 
 ## Pictures
-**Add picture** saves a small redrawn copy, which drops hidden data such as location. Full-size photos and videos stay in the family's own album, which the page only links to.
+**Add pictures or videos** takes several at once and saves small redrawn copies, which drops hidden data such as location. A video keeps its first 60 seconds. Full-size photos and videos stay in the family's own album, which the page only links to.
 
 ## Before any public or paid launch
 The map services in `config.js` are free public ones, fine for a small test only.
